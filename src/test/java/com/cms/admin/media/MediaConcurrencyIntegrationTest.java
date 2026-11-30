@@ -2,6 +2,8 @@ package com.cms.admin.media;
 
 import com.cms.admin.banner.dto.request.BannerCreateRequest;
 import com.cms.admin.banner.service.BannerService;
+import com.cms.admin.contentimage.domain.ImageOwnerType;
+import com.cms.admin.contentimage.domain.ImageScope;
 import com.cms.admin.contentimage.service.ContentImageService;
 import com.cms.admin.media.service.MediaImageRemover;
 import com.cms.admin.media.service.MediaService;
@@ -189,7 +191,7 @@ class MediaConcurrencyIntegrationTest extends MariaDbContainerSupport {
         Mockito.doAnswer(invocation -> {
             seen.add(TransactionSynchronizationManager.getCurrentTransactionIsolationLevel());
             return invocation.callRealMethod();
-        }).when(imageRemover).detachOwner(Mockito.anyString(), Mockito.anyLong(), Mockito.anyLong());
+        }).when(imageRemover).detachOwner(Mockito.any(ImageOwnerType.class), Mockito.anyLong(), Mockito.anyLong());
 
         long libraryImage = uploadLibraryImage();
         authenticate();
@@ -323,7 +325,7 @@ class MediaConcurrencyIntegrationTest extends MariaDbContainerSupport {
         try {
             Future<?> saver = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
                 authenticate();
-                contentImageService.replaceRefs(ContentImageService.OWNER_POST, 424242L, ContentImageService.SCOPE_BOARD, boardId, List.of(imageId));
+                contentImageService.replaceRefs(ImageOwnerType.POST, 424242L, ImageScope.BOARD, boardId, List.of(imageId));
                 holderConnection.set(((Number) entityManager.createNativeQuery("SELECT CONNECTION_ID()").getSingleResult()).longValue());
                 locked.countDown();
                 await(release);                                  // 저장 트랜잭션은 커밋을 미룬다
@@ -391,7 +393,7 @@ class MediaConcurrencyIntegrationTest extends MariaDbContainerSupport {
         try {
             new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
                 authenticate();
-                contentImageService.replaceRefs(ContentImageService.OWNER_POST, 424242L, ContentImageService.SCOPE_BOARD, boardId, List.of(imageId));
+                contentImageService.replaceRefs(ImageOwnerType.POST, 424242L, ImageScope.BOARD, boardId, List.of(imageId));
             });
 
             assertThat(deleteSlippedIn.get()).as("존재 확인 직후에도 삭제는 끼어들지 못한다").isFalse();
@@ -414,7 +416,7 @@ class MediaConcurrencyIntegrationTest extends MariaDbContainerSupport {
 
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             authenticate();
-            contentImageService.replaceRefs(ContentImageService.OWNER_POST, 424242L, ContentImageService.SCOPE_BOARD, boardId, List.of(imageId));
+            contentImageService.replaceRefs(ImageOwnerType.POST, 424242L, ImageScope.BOARD, boardId, List.of(imageId));
         });
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM content_image_ref WHERE owner_type = 'POST' AND owner_id = 424242", Integer.class)).isZero();

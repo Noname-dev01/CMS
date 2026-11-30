@@ -2,11 +2,11 @@ package com.cms.publicweb.contentimage;
 
 import com.cms.admin.contentimage.domain.ContentImage;
 import com.cms.admin.contentimage.domain.ContentImageThumb;
+import com.cms.admin.contentimage.domain.ImageScope;
 import com.cms.admin.contentimage.repository.ContentImageRefRepository;
 import com.cms.admin.contentimage.repository.ContentImageRepository;
 import com.cms.admin.contentimage.repository.ContentImageThumbRepository;
 import com.cms.admin.contentimage.service.ContentImageFiles;
-import com.cms.admin.contentimage.service.ContentImageService;
 import com.cms.admin.permission.AdminFeature;
 import com.cms.admin.permission.AdminPermissionEvaluator;
 import com.cms.admin.permission.PermissionAction;
@@ -68,10 +68,10 @@ public class PublicContentImageService {
                 // 값싼 판정부터 — 익명 요청은 앞의 두 DB 조회만 거치고 권한 판정은 DB를 보지 않고 거부한다
                 .filter(image -> refRepository.existsPublishedPostRef(imageId, now)
                         // 게시판 출처 이미지의 미리보기는 그 게시판의 현재 READ로만(PLAN-board.md 쟁점 9 — 업로더 본인 조건 없음, 회수 즉시 반영)
-                        || (ContentImageService.SCOPE_BOARD.equals(image.getScopeType()) && image.getScopeId() != null
+                        || (ImageScope.BOARD.name().equals(image.getScopeType()) && image.getScopeId() != null
                             && permissionEvaluator.allowsBoard(authentication, image.getScopeId(), PermissionAction.READ))
                         // 라이브러리 계열 이미지의 저장 전 미리보기는 현재 MEDIA 읽기 권한으로(PLAN-media-library.md D3)
-                        || (ContentImageService.isLibraryScope(image.getScopeType())
+                        || (ImageScope.isLibrary(image.getScopeType())
                             && permissionEvaluator.allows(authentication, AdminFeature.MEDIA, PermissionAction.READ)));
     }
 

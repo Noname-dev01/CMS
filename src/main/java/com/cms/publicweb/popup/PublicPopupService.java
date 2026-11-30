@@ -1,8 +1,8 @@
 package com.cms.publicweb.popup;
 
+import com.cms.admin.contentimage.domain.ImageOwnerType;
 import com.cms.admin.contentimage.service.ContentImageFiles;
 import com.cms.admin.popup.repository.PopupRepository;
-import com.cms.admin.contentimage.service.ContentImageService;
 import com.cms.admin.media.service.MediaImageLookup;
 import com.cms.common.storage.FileStorage;
 import com.cms.common.storage.StorageFileNotFoundException;
@@ -53,7 +53,7 @@ public class PublicPopupService {
     @Transactional(readOnly = true)
     public Optional<PublicPopupImageRef> findDisplayableImage(Long id) {
         return popupRepository.findDisplayableImageById(id, LocalDateTime.now(clock))
-                .flatMap(popup -> imageLookup.forOwner(ContentImageService.OWNER_POPUP, popup.getId()))
+                .flatMap(popup -> imageLookup.forOwner(ImageOwnerType.POPUP, popup.getId()))
                 .map(image -> new PublicPopupImageRef(image.storageKey(), image.namespace(), image.contentType()));
     }
 

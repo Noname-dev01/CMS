@@ -1,6 +1,5 @@
 package com.cms.admin.media;
 
-import com.cms.admin.contentimage.service.ContentImageService;
 import com.cms.admin.log.constant.AdminActionTypes;
 import com.cms.admin.member.domain.Member;
 import com.cms.admin.member.domain.Role;
@@ -68,6 +67,7 @@ class MediaLibraryApiIntegrationTest extends MariaDbContainerSupport {
     private String ip;
     private final List<Long> postIds = new ArrayList<>();
     private final List<Long> boardImageIds = new ArrayList<>();
+    private final List<Long> extraBoardIds = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -85,6 +85,9 @@ class MediaLibraryApiIntegrationTest extends MariaDbContainerSupport {
         for (Long id : postIds) {
             jdbc.update("DELETE FROM content_image_ref WHERE owner_type = 'POST' AND owner_id = ?", id);
             jdbc.update("DELETE FROM post WHERE id = ?", id);
+        }
+        for (Long id : extraBoardIds) {
+            jdbc.update("DELETE FROM board WHERE id = ?", id);
         }
         for (Long id : boardImageIds) {
             String key = jdbc.queryForObject("SELECT storage_key FROM content_image WHERE id = ?", String.class, id);
@@ -172,9 +175,13 @@ class MediaLibraryApiIntegrationTest extends MariaDbContainerSupport {
     }
 
     private long createNotice(String contentHtml, RequestPostProcessor who, int expectedStatus) throws Exception {
+        return createPostIn(noticeBoardId, "md-notice-" + System.nanoTime(), contentHtml, who, expectedStatus);
+    }
+
+    private long createPostIn(long boardId, String title, String contentHtml, RequestPostProcessor who, int expectedStatus) throws Exception {
         String body = objectMapper.writeValueAsString(Map.of(
-                "title", "md-notice-" + System.nanoTime(), "content", contentHtml, "contentFormat", "HTML", "useYn", true));
-        MvcResult result = mockMvc.perform(post("/admin/api/boards/{boardId}/posts", noticeBoardId).with(who).with(csrf())
+                "title", title, "content", contentHtml, "contentFormat", "HTML", "useYn", true));
+        MvcResult result = mockMvc.perform(post("/admin/api/boards/{boardId}/posts", boardId).with(who).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
         assertThat(result.getResponse().getStatus()).as(result.getResponse().getContentAsString()).isEqualTo(expectedStatus);
         if (expectedStatus != 201) {
@@ -183,6 +190,29 @@ class MediaLibraryApiIntegrationTest extends MariaDbContainerSupport {
         long id = json(result).get("id").asLong();
         postIds.add(id);
         return id;
+    }
+
+    /** 시험 전용 두 번째 게시판(공개·첨부 허용) — 정리는 cleanUp이 게시글 다음에 한다. */
+    private long insertBoard() {
+        String name = "md-board-" + System.nanoTime();
+        jdbc.update("INSERT INTO board (name, public_yn, attachment_yn, deleted) VALUES (?, 1, 1, 0)", name);
+        long id = jdbc.queryForObject("SELECT id FROM board WHERE name = ?", Long.class, name);
+        extraBoardIds.add(id);
+        return id;
+    }
+
+    /** 상세 조회의 사용처를 "종류:ID" → 라벨로 모은다. */
+    private Map<String, String> usageLabels(long imageId, RequestPostProcessor who) throws Exception {
+        MvcResult detail = mockMvc.perform(get("/admin/api/media/{id}", imageId).with(who)).andExpect(status().isOk()).andReturn();
+        Map<String, String> labels = new java.util.LinkedHashMap<>();
+        for (JsonNode usage : json(detail).get("usages")) {
+            labels.put(usage.get("ownerType").asText() + ":" + usage.get("ownerId").asLong(), usage.get("label").asText());
+        }
+        return labels;
+    }
+
+    private static String imgHtml(long imageId) {
+        return "<p><img src=\"/content-images/" + imageId + "\"></p>";
     }
 
     private long[] counter() {
@@ -420,6 +450,12 @@ class MediaLibraryApiIntegrationTest extends MariaDbContainerSupport {
                 json(mockMvc.perform(get("/admin/api/media").param("size", "100").param("origin", "LIBRARY").with(asAdmin())).andReturn()).get("totalElements").asLong()
                         + json(mockMvc.perform(get("/admin/api/media").param("size", "100").param("origin", "BANNER").with(asAdmin())).andReturn()).get("totalElements").asLong()
                         + json(mockMvc.perform(get("/admin/api/media").param("size", "100").param("origin", "POPUP").with(asAdmin())).andReturn()).get("totalElements").asLong());
+        // origin 입력 처리: 대소문자 무시(board·all), 공백을 섞은 값은 지원하지 않는 출처 400
+        assertThat(json(mockMvc.perform(get("/admin/api/media").param("size", "100").param("origin", "board").with(asAdmin())).andReturn()).get("content"))
+                .anySatisfy(item -> assertThat(item.get("id").asLong()).isEqualTo(boardImage));
+        assertThat(json(mockMvc.perform(get("/admin/api/media").param("size", "100").param("origin", "all").with(asAdmin())).andReturn()).get("totalElements").asLong())
+                .isEqualTo(json(adminList).get("totalElements").asLong());
+        mockMvc.perform(get("/admin/api/media").param("origin", " library ").with(asAdmin())).andExpect(status().isBadRequest());
         mockMvc.perform(get("/admin/api/media/{id}", boardImage).with(asManager())).andExpect(status().isNotFound());
         mockMvc.perform(get("/admin/api/media/{id}/file", boardImage).with(asManager())).andExpect(status().isNotFound());
         mockMvc.perform(delete("/admin/api/media/{id}", boardImage).with(asManager()).with(csrf())).andExpect(status().isNotFound());
@@ -504,8 +540,92 @@ class MediaLibraryApiIntegrationTest extends MariaDbContainerSupport {
         long boardImage = insertBoardImage();      // 공지 게시판 출처
 
         createNotice("<p><img src=\"/content-images/" + libraryImage + "\"><img src=\"/content-images/" + boardImage + "\"></p>", asAdmin(), 201);
-        assertThat(ContentImageService.isLibraryScope("LIBRARY")).isTrue();
-        assertThat(ContentImageService.isLibraryScope("BOARD")).isFalse();
-        assertThat(ContentImageService.isOwnedScope("LIBRARY")).as("라이브러리 직접 업로드는 소유자 삭제가 날리지 않는다").isFalse();
+    }
+
+    // ===== 사용처 라벨·409 요약 (PLAN-image-usage-provider.md F1·F3·F4) =====
+
+    @Test
+    @DisplayName("사용처 라벨은 호출자 권한을 따른다: 배너·팝업은 그 기능 READ, 게시글은 그 게시판 READ일 때만 제목이 보이고, 다른 기능·다른 게시판 권한으로는 열리지 않는다")
+    void usageLabelsFollowCallerPermissions() throws Exception {
+        long imageId = uploadOk(asAdmin());
+        long bannerId = createBannerWithImageId(imageId, asAdmin(), 201);
+        long popupId = createImagePopup(imageId, false, asAdmin(), 201);
+        String noticeTitle = "md-label-notice-" + System.nanoTime();
+        long noticePost = createPostIn(noticeBoardId, noticeTitle, imgHtml(imageId), asAdmin(), 201);
+        long otherBoard = insertBoard();
+        String otherTitle = "md-label-other-" + System.nanoTime();
+        long otherPost = createPostIn(otherBoard, otherTitle, imgHtml(imageId), asAdmin(), 201);
+        String banner = "BANNER:" + bannerId;
+        String popup = "POPUP:" + popupId;
+        String notice = "POST:" + noticePost;
+        String other = "POST:" + otherPost;
+        String hiddenPost = "권한이 없는 게시판의 게시글";
+
+        grant("MEDIA", "READ");
+        assertThat(usageLabels(imageId, asManager())).as("MEDIA READ만").isEqualTo(Map.of(
+                banner, "배너 #" + bannerId, popup, "팝업 #" + popupId, notice, hiddenPost, other, hiddenPost));
+
+        grant("BANNER", "READ");
+        assertThat(usageLabels(imageId, asManager())).as("BANNER READ는 배너 제목만 연다").isEqualTo(Map.of(
+                banner, "배너 · 라이브러리 배너", popup, "팝업 #" + popupId, notice, hiddenPost, other, hiddenPost));
+
+        jdbc.update("DELETE FROM member_permission WHERE member_id = ? AND feature = 'BANNER'", manager.getId());
+        grant("POPUP", "READ");
+        assertThat(usageLabels(imageId, asManager())).as("POPUP READ는 팝업 제목만 연다").isEqualTo(Map.of(
+                banner, "배너 #" + bannerId, popup, "팝업 · 라이브러리 팝업", notice, hiddenPost, other, hiddenPost));
+
+        grantNoticeBoard("READ");
+        assertThat(usageLabels(imageId, asManager())).as("공지 게시판 READ는 그 게시판 글만 연다").isEqualTo(Map.of(
+                banner, "배너 #" + bannerId, popup, "팝업 · 라이브러리 팝업", notice, "게시글 · " + noticeTitle, other, hiddenPost));
+
+        assertThat(usageLabels(imageId, asAdmin())).as("ADMIN은 전부").isEqualTo(Map.of(
+                banner, "배너 · 라이브러리 배너", popup, "팝업 · 라이브러리 팝업", notice, "게시글 · " + noticeTitle, other, "게시글 · " + otherTitle));
+    }
+
+    @Test
+    @DisplayName("알 수 없는 소유자 종류·행이 없는 소유자의 참조도 상세는 200이고 '<종류> #id'로 보이며, 삭제 409 요약은 5건까지 싣고 나머지는 '외 N건'이다")
+    void unknownOwnerTypeAndMissingOwners() throws Exception {
+        long imageId = uploadOk(asAdmin());
+        java.util.Set<String> expected = new java.util.HashSet<>();
+        Map<String, String> expectedLabels = new java.util.HashMap<>();
+        jdbc.update("INSERT INTO content_image_ref (owner_type, owner_id, image_id) VALUES ('LEGACY', 990001, ?)", imageId);
+        expected.add("LEGACY #990001");
+        expectedLabels.put("LEGACY:990001", "LEGACY #990001");
+        for (long ownerId = 990101; ownerId <= 990106; ownerId++) {     // 배너 행이 없는 참조
+            jdbc.update("INSERT INTO content_image_ref (owner_type, owner_id, image_id) VALUES ('BANNER', ?, ?)", ownerId, imageId);
+            expected.add("배너 #" + ownerId);
+            expectedLabels.put("BANNER:" + ownerId, "배너 #" + ownerId);
+        }
+
+        assertThat(usageLabels(imageId, asAdmin())).isEqualTo(expectedLabels);
+
+        MvcResult blocked = mockMvc.perform(delete("/admin/api/media/{id}", imageId).with(asAdmin()).with(csrf()))
+                .andExpect(status().isConflict()).andReturn();
+        String message = json(blocked).get("message").asText();
+        String prefix = "사용 중인 이미지는 삭제할 수 없습니다. 사용처: ";
+        String suffix = " 외 2건";
+        assertThat(message).startsWith(prefix).endsWith(suffix);
+        // 참조 조회에 정렬이 없어 어느 5건이 실리는지는 단언하지 않는다(PLAN F4)
+        List<String> shown = List.of(message.substring(prefix.length(), message.length() - suffix.length()).split(", "));
+        assertThat(shown).hasSize(5).doesNotHaveDuplicates().allSatisfy(item -> assertThat(expected).contains(item));
+    }
+
+    @Test
+    @DisplayName("팝업이 올린(popup 네임스페이스·POPUP 출처) 이미지를 공개 게시글 본문에 넣으면 /content-images/{id}가 익명 200이다(라이브러리 계열 공개 규칙)")
+    void popupOwnedImageInPublicPost_isPublic() throws Exception {
+        long popupId = createImagePopup(null, true, asAdmin(), 201);
+        long imageId = jdbc.queryForObject("SELECT image_id FROM content_image_ref WHERE owner_type = 'POPUP' AND owner_id = ?", Long.class, popupId);
+        mockMvc.perform(get("/content-images/{id}", imageId).with(request -> {
+            request.setRemoteAddr(ip);
+            return request;
+        })).andExpect(status().isNotFound());
+
+        createNotice(imgHtml(imageId), asAdmin(), 201);
+
+        MvcResult served = mockMvc.perform(get("/content-images/{id}", imageId).with(request -> {
+            request.setRemoteAddr(ip);
+            return request;
+        })).andExpect(status().isOk()).andReturn();
+        assertThat(served.getResponse().getContentAsByteArray()).isEqualTo(png());
     }
 }

@@ -11,9 +11,10 @@ import com.cms.admin.banner.repository.BannerLockRepository;
 import com.cms.admin.banner.repository.BannerRepository;
 import com.cms.admin.contentimage.domain.ContentImage;
 import com.cms.admin.contentimage.domain.ContentImageRef;
+import com.cms.admin.contentimage.domain.ImageOwnerType;
+import com.cms.admin.contentimage.domain.ImageScope;
 import com.cms.admin.contentimage.repository.ContentImageRefRepository;
 import com.cms.admin.contentimage.service.ContentImageFiles;
-import com.cms.admin.contentimage.service.ContentImageService;
 import com.cms.admin.log.annotation.AdminActionLogged;
 import com.cms.admin.log.constant.AdminActionTypes;
 import com.cms.admin.media.service.MediaImageInfo;
@@ -153,7 +154,7 @@ public class BannerService {
                 throw new AccessDeniedException("인증 정보를 확인할 수 없습니다.");
             }
             image = imageRegistrar.register(content, contentType, upload.getOriginalFilename(), uploaderId,
-                    ContentImageService.SCOPE_BANNER, null, STORAGE_NAMESPACE);
+                    ImageScope.BANNER, null, STORAGE_NAMESPACE);
         } else {
             image = imageSelector.select(selectedImageId, MAX_FILE_SIZE, LIMITS, "배너");
         }
@@ -170,7 +171,7 @@ public class BannerService {
                 .createDate(now)
                 .updateDate(now)
                 .build());
-        refRepository.save(new ContentImageRef(ContentImageService.OWNER_BANNER, saved.getId(), image.getId()));
+        refRepository.save(new ContentImageRef(ImageOwnerType.BANNER, saved.getId(), image.getId()));
         return BannerResponse.from(saved, now, MediaImageInfo.from(image));
     }
 
@@ -213,7 +214,7 @@ public class BannerService {
         bannerRepository.delete(target);
         // 이미지 행을 먼저 잠그고 자기 참조를 지운 뒤, 직접 업로드 출처이고 다른 참조가 없으면 이미지·파일(커밋 후)까지 정리한다
         if (snapshot.getImageId() != null) {
-            imageRemover.detachOwner(ContentImageService.OWNER_BANNER, id, snapshot.getImageId());
+            imageRemover.detachOwner(ImageOwnerType.BANNER, id, snapshot.getImageId());
         }
         return snapshot;
     }
@@ -255,7 +256,7 @@ public class BannerService {
     @Transactional(readOnly = true)
     public BannerImageDownload getImage(Long id) {
         bannerRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException(BANNER_NOT_FOUND));
-        MediaImageInfo image = imageLookup.forOwner(ContentImageService.OWNER_BANNER, id)
+        MediaImageInfo image = imageLookup.forOwner(ImageOwnerType.BANNER, id)
                 .orElseThrow(() -> new ResourceNotFoundException("배너 이미지를 찾을 수 없습니다."));
         try {
             byte[] content = ContentImageFiles.load(fileStorage, image.storageKey(), image.namespace());
@@ -266,13 +267,13 @@ public class BannerService {
     }
 
     private BannerResponse toResponse(Banner banner, LocalDateTime now) {
-        MediaImageInfo image = imageLookup.forOwner(ContentImageService.OWNER_BANNER, banner.getId()).orElse(null);
+        MediaImageInfo image = imageLookup.forOwner(ImageOwnerType.BANNER, banner.getId()).orElse(null);
         return BannerResponse.from(banner, now, image);
     }
 
     /** 목록용 — 소유자 ID 집합의 이미지를 한 번에 읽는다(N+1 없음). */
     private List<BannerResponse> toResponses(List<Banner> banners, LocalDateTime now) {
-        Map<Long, MediaImageInfo> images = imageLookup.forOwners(ContentImageService.OWNER_BANNER,
+        Map<Long, MediaImageInfo> images = imageLookup.forOwners(ImageOwnerType.BANNER,
                 banners.stream().map(Banner::getId).toList());
         return banners.stream()
                 .map(banner -> BannerResponse.from(banner, now, images.get(banner.getId())))

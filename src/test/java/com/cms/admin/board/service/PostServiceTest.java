@@ -11,6 +11,8 @@ import com.cms.admin.board.dto.response.PostResponse;
 import com.cms.admin.board.repository.BoardRepository;
 import com.cms.admin.board.repository.PostAttachmentRepository;
 import com.cms.admin.board.repository.PostRepository;
+import com.cms.admin.contentimage.domain.ImageOwnerType;
+import com.cms.admin.contentimage.domain.ImageScope;
 import com.cms.admin.contentimage.service.ContentImageService;
 import com.cms.common.exception.ConflictException;
 import com.cms.common.exception.InvalidRequestException;
@@ -187,7 +189,7 @@ class PostServiceTest {
         ArgumentCaptor<Post> captor = ArgumentCaptor.forClass(Post.class);
         verify(postRepository).save(captor.capture());
         assertEquals("<p>안녕<img src=\"/content-images/3\"></p>", captor.getValue().getContent());
-        verify(contentImageService).replaceRefs("POST", 7L, "BOARD", BOARD_ID, java.util.Set.of(3L), true);
+        verify(contentImageService).replaceRefs(ImageOwnerType.POST, 7L, ImageScope.BOARD, BOARD_ID, java.util.Set.of(3L), true);
     }
 
     @ParameterizedTest
@@ -281,7 +283,7 @@ class PostServiceTest {
                 .content("<p>새 본문<img src=\"/content-images/9\"></p>").contentFormat("HTML").build());
 
         assertEquals("<p>새 본문<img src=\"/content-images/9\"></p>", target.getContent());
-        verify(contentImageService).replaceRefs("POST", 1L, "BOARD", BOARD_ID, java.util.Set.of(9L), true);
+        verify(contentImageService).replaceRefs(ImageOwnerType.POST, 1L, ImageScope.BOARD, BOARD_ID, java.util.Set.of(9L), true);
     }
 
     @Test
@@ -658,12 +660,12 @@ class PostServiceTest {
         });
 
         postService.createPost(BOARD_ID, createWithPeriod(null));
-        verify(contentImageService).replaceRefs("POST", 7L, "BOARD", BOARD_ID, java.util.Set.of(), false);
+        verify(contentImageService).replaceRefs(ImageOwnerType.POST, 7L, ImageScope.BOARD, BOARD_ID, java.util.Set.of(), false);
 
         Post target = existingPost();
         given(postRepository.findByIdAndBoardIdAndDeletedFalseForUpdate(1L, BOARD_ID)).willReturn(Optional.of(target));
         postService.updatePost(BOARD_ID, 1L, PostUpdateRequest.builder().content("<p>글자만</p>").contentFormat("HTML").build());
-        verify(contentImageService).replaceRefs("POST", 1L, "BOARD", BOARD_ID, java.util.Set.of(), false);
+        verify(contentImageService).replaceRefs(ImageOwnerType.POST, 1L, ImageScope.BOARD, BOARD_ID, java.util.Set.of(), false);
     }
 
     @Test

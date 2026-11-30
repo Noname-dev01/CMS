@@ -1,7 +1,7 @@
 package com.cms.admin.media.dto;
 
 import com.cms.admin.contentimage.domain.ContentImage;
-import com.cms.admin.contentimage.service.ContentImageService;
+import com.cms.admin.contentimage.domain.ImageScope;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.LocalDateTime;
@@ -23,11 +23,8 @@ public record MediaResponse(
         @Schema(description = "관리자 미리보기 경로", example = "/admin/api/media/12/file") String previewUrl) {
 
     public static MediaResponse from(ContentImage image, int usageCount) {
-        String origin = ContentImageService.SCOPE_BOARD.equals(image.getScopeType()) || "NOTICE".equals(image.getScopeType())
-                ? ContentImageService.SCOPE_BOARD
-                : image.getScopeType();
-        return new MediaResponse(image.getId(), image.getOriginalName(), image.getContentType(), image.getFileSize(), origin,
-                image.getUploaderId(), image.getCreateDate(), usageCount, ContentImageService.isLibraryScope(image.getScopeType()),
+        return new MediaResponse(image.getId(), image.getOriginalName(), image.getContentType(), image.getFileSize(), image.getScopeType(),
+                image.getUploaderId(), image.getCreateDate(), usageCount, ImageScope.isLibrary(image.getScopeType()),
                 "/admin/api/media/" + image.getId() + "/file");
     }
 
