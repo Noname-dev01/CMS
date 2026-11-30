@@ -20,7 +20,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `com.cms.admin.message` | 상단바 쪽지·쪽지함 — 입력 파이프라인, 발송 트랜잭션, 보관함 삭제, 현재 자격 가드 |
 | `com.cms.admin.notification` | 상단바 알림의 최선 노력 생성 계약·리스너 실행 순서(메서드 `@Order`, AFTER_COMMIT이 AFTER_COMPLETION보다 먼저)·`beforeId` 커서·D11(열람 시점 ADMIN) |
 | `com.cms.admin.session` | 세션 관리(영구 ADMIN 전용) — 해시 핸들, 현재 세션 보호, best-effort 만료, 감사 한계 |
-| `com.cms.admin.media` | 미디어 라이브러리 — 위임 기능 `MEDIA`, `content_image` 원본, 출처별 가시성, 잠금 순서, 사용 중 삭제 409 |
+| `com.cms.admin.media` | 미디어 라이브러리 — 위임 기능 `MEDIA`, `content_image` 원본, 출처 enum `ImageScope`·출처별 가시성, 사용처 공급자 `ImageUsageProvider`(새 사용처 추가 방법), 잠금 순서, 사용 중 삭제 409 |
 | `com.cms.admin.permission` | MANAGER 위임 권한 카탈로그·판정기·캐시(**회원별 허용 행**), 권한관리 API·화면(`PUT` 교체·409·변형 행 가드), 역할 변경 시 개별 권한 삭제, 인가 선언 컨벤션, 롤백·재배포 주의 |
 | `com.cms.config` | `SecurityConfig` 경로별 접근 제어 표(승인 이력 포함), 2단계 인증 로그인 경로(중간 상태·승격·`AuthenticationProvider` 빈 1개 제약) |
 | `com.cms.publicweb.support` | 공개 경로 `/{siteKey}/…` — `@SiteScopedPublic`, `PublicSiteInterceptor`, `sitePrefix`, 공개 인벤토리 시험, 공개 파일 전송 동시 상한 `@PublicFileTransfer` |
