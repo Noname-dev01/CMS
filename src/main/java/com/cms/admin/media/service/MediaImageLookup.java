@@ -2,6 +2,7 @@ package com.cms.admin.media.service;
 
 import com.cms.admin.contentimage.domain.ContentImage;
 import com.cms.admin.contentimage.domain.ContentImageRef;
+import com.cms.admin.contentimage.domain.ImageOwnerType;
 import com.cms.admin.contentimage.repository.ContentImageRefRepository;
 import com.cms.admin.contentimage.repository.ContentImageRepository;
 import lombok.RequiredArgsConstructor;
@@ -26,11 +27,11 @@ public class MediaImageLookup {
     private final ContentImageRefRepository refRepository;
     private final ContentImageRepository imageRepository;
 
-    public Map<Long, MediaImageInfo> forOwners(String ownerType, Collection<Long> ownerIds) {
+    public Map<Long, MediaImageInfo> forOwners(ImageOwnerType ownerType, Collection<Long> ownerIds) {
         if (ownerIds.isEmpty()) {
             return Map.of();
         }
-        List<ContentImageRef> refs = refRepository.findByOwnerTypeAndOwnerIdIn(ownerType, ownerIds);
+        List<ContentImageRef> refs = refRepository.findByOwnerTypeAndOwnerIdIn(ownerType.name(), ownerIds);
         Map<Long, Long> imageIdByOwner = new HashMap<>();
         for (ContentImageRef ref : refs) {
             imageIdByOwner.merge(ref.getOwnerId(), ref.getImageId(), Math::min);
@@ -50,7 +51,7 @@ public class MediaImageLookup {
         return result;
     }
 
-    public Optional<MediaImageInfo> forOwner(String ownerType, Long ownerId) {
+    public Optional<MediaImageInfo> forOwner(ImageOwnerType ownerType, Long ownerId) {
         return Optional.ofNullable(forOwners(ownerType, List.of(ownerId)).get(ownerId));
     }
 }

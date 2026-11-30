@@ -10,6 +10,8 @@ import com.cms.admin.banner.repository.BannerLockRepository;
 import com.cms.admin.banner.repository.BannerRepository;
 import com.cms.admin.contentimage.domain.ContentImage;
 import com.cms.admin.contentimage.domain.ContentImageRef;
+import com.cms.admin.contentimage.domain.ImageOwnerType;
+import com.cms.admin.contentimage.domain.ImageScope;
 import com.cms.admin.contentimage.repository.ContentImageRefRepository;
 import com.cms.admin.media.service.MediaImageInfo;
 import com.cms.admin.media.service.MediaImageLookup;
@@ -130,7 +132,7 @@ class BannerServiceTest {
         given(bannerRepository.count()).willReturn(3L);
         given(bannerRepository.findMaxOrd()).willReturn(6);
         given(adminSecurityService.getCurrentAdminUserId()).willReturn("admin");
-        given(imageRegistrar.register(any(), eq("image/png"), eq("b.png"), eq("admin"), eq("BANNER"), isNull(), eq("banner")))
+        given(imageRegistrar.register(any(), eq("image/png"), eq("b.png"), eq("admin"), eq(ImageScope.BANNER), isNull(), eq("banner")))
                 .willReturn(ContentImage.builder().id(70L).storageKey("2026/10/09/abc.png").contentType("image/png").fileSize(5L).namespace("banner").build());
         given(bannerRepository.save(any(Banner.class))).willAnswer(i -> {
             Banner b = i.getArgument(0);
@@ -166,7 +168,7 @@ class BannerServiceTest {
         order.verify(bannerLockRepository).findByIdForUpdate(BannerLock.SINGLETON_ID);
         order.verify(bannerRepository).count();
         order.verify(bannerRepository).findMaxOrd();
-        order.verify(imageRegistrar).register(any(), eq("image/png"), eq("b.png"), eq("admin"), eq("BANNER"), isNull(), eq("banner"));
+        order.verify(imageRegistrar).register(any(), eq("image/png"), eq("b.png"), eq("admin"), eq(ImageScope.BANNER), isNull(), eq("banner"));
     }
 
     @Test
@@ -319,7 +321,7 @@ class BannerServiceTest {
     void delete_locksGuardThenRow_registersAfterCommitFileDelete() {
         Banner target = banner(5, 2);
         given(bannerRepository.findByIdForUpdate(5L)).willReturn(Optional.of(target));
-        given(imageLookup.forOwner("BANNER", 5L)).willReturn(Optional.of(
+        given(imageLookup.forOwner(ImageOwnerType.BANNER, 5L)).willReturn(Optional.of(
                 new MediaImageInfo(70L, "k5", "banner", "image/png", 1L, "b5.png")));
 
         BannerResponse response = bannerService.deleteBanner(5L);
@@ -329,7 +331,7 @@ class BannerServiceTest {
         order.verify(bannerLockRepository).findByIdForUpdate(BannerLock.SINGLETON_ID);
         order.verify(bannerRepository).findByIdForUpdate(5L);
         order.verify(bannerRepository).delete(target);
-        order.verify(imageRemover).detachOwner("BANNER", 5L, 70L);   // 이미지 정리(행 잠금·참조 삭제·커밋 후 파일 삭제)는 공통 제거 작업자가 한다
+        order.verify(imageRemover).detachOwner(ImageOwnerType.BANNER, 5L, 70L);   // 이미지 정리(행 잠금·참조 삭제·커밋 후 파일 삭제)는 공통 제거 작업자가 한다
         verify(fileStorage, never()).delete(anyString(), anyString());
     }
 

@@ -3,6 +3,7 @@ package com.cms.admin.media.service;
 import com.cms.admin.contentimage.config.ContentImageProperties;
 import com.cms.admin.contentimage.domain.ContentImage;
 import com.cms.admin.contentimage.domain.ContentImageUsage;
+import com.cms.admin.contentimage.domain.ImageScope;
 import com.cms.admin.contentimage.repository.ContentImageRepository;
 import com.cms.admin.contentimage.repository.ContentImageUsageRepository;
 import com.cms.admin.contentimage.service.ContentImageFiles;
@@ -41,7 +42,7 @@ public class MediaImageRegistrar {
      * @param namespace 저장 네임스페이스 — 빈 문자열이면 루트(본문 이미지·라이브러리), 아니면 {@code banner}·{@code popup}
      */
     public ContentImage register(byte[] content, String contentType, String originalName, String uploaderId,
-                                 String scopeType, Long scopeId, String namespace) {
+                                 ImageScope scope, Long scopeId, String namespace) {
         ContentImageUsage usage = usageRepository.findByIdForUpdate(ContentImageUsage.SINGLETON_ID)
                 .orElseThrow(() -> new IllegalStateException("content_image_usage 카운터 행이 없습니다(V2 시드 누락)."));
         usage.reserve(content.length, properties.getMaxTotalBytes(), properties.getMaxCount());
@@ -62,7 +63,7 @@ public class MediaImageRegistrar {
                 .contentType(contentType)
                 .fileSize((long) content.length)
                 .uploaderId(uploaderId)
-                .scopeType(scopeType)
+                .scopeType(scope.name())
                 .scopeId(scopeId)
                 .createDate(LocalDateTime.now(clock))
                 .namespace(root ? "" : namespace)

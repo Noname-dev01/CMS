@@ -4,12 +4,13 @@ import com.cms.admin.contentimage.domain.ContentImage;
 import com.cms.admin.contentimage.domain.ContentImageRef;
 import com.cms.admin.contentimage.domain.ContentImageThumb;
 import com.cms.admin.contentimage.domain.ContentImageUsage;
+import com.cms.admin.contentimage.domain.ImageOwnerType;
+import com.cms.admin.contentimage.domain.ImageScope;
 import com.cms.admin.contentimage.repository.ContentImageRefRepository;
 import com.cms.admin.contentimage.repository.ContentImageRepository;
 import com.cms.admin.contentimage.repository.ContentImageThumbRepository;
 import com.cms.admin.contentimage.repository.ContentImageUsageRepository;
 import com.cms.admin.contentimage.service.ContentImageFiles;
-import com.cms.admin.contentimage.service.ContentImageService;
 import com.cms.common.storage.FileStorage;
 import com.cms.common.storage.FileStorageTransactionSupport;
 import lombok.RequiredArgsConstructor;
@@ -39,14 +40,14 @@ public class MediaImageRemover {
      * 배너·팝업을 지울 때 호출한다(소유자 행은 호출자가 이미 잠갔다). 소유자의 참조를 지우고, 그 이미지가 배너·팝업 직접 업로드 출처이며 다른 참조가
      * 없으면 이미지 행·파일도 함께 지운다. 라이브러리·게시판 출처나 다른 소유자가 쓰는 이미지는 남긴다.
      */
-    public void detachOwner(String ownerType, Long ownerId, Long imageId) {
+    public void detachOwner(ImageOwnerType ownerType, Long ownerId, Long imageId) {
         Optional<ContentImage> locked = imageRepository.findByIdForUpdate(imageId);
-        refRepository.deleteByOwner(ownerType, ownerId);
+        refRepository.deleteByOwner(ownerType.name(), ownerId);
         if (locked.isEmpty()) {
             return;
         }
         ContentImage image = locked.get();
-        if (!ContentImageService.isOwnedScope(image.getScopeType())) {
+        if (!ImageScope.isOwned(image.getScopeType())) {
             return;
         }
         if (refRepository.lockByImageId(imageId).isEmpty()) {

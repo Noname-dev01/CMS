@@ -1,9 +1,9 @@
 package com.cms.admin.media.service;
 
 import com.cms.admin.contentimage.domain.ContentImage;
+import com.cms.admin.contentimage.domain.ImageScope;
 import com.cms.admin.contentimage.repository.ContentImageRepository;
 import com.cms.admin.contentimage.service.ContentImageFiles;
-import com.cms.admin.contentimage.service.ContentImageService;
 import com.cms.admin.permission.AdminFeature;
 import com.cms.admin.permission.AdminPermissionEvaluator;
 import com.cms.admin.permission.PermissionAction;
@@ -41,7 +41,7 @@ public class MediaImageSelector {
             throw new AccessDeniedException("미디어 라이브러리 이미지를 사용할 권한이 없습니다.");
         }
         ContentImage image = imageRepository.findByIdForShare(imageId)
-                .filter(found -> ContentImageService.isLibraryScope(found.getScopeType()))
+                .filter(found -> ImageScope.isLibrary(found.getScopeType()))
                 .orElseThrow(() -> new ResourceNotFoundException(NOT_FOUND));
         if (image.getFileSize() > maxBytes) {
             throw new InvalidRequestException(purpose + "에 쓰기에는 이미지가 큽니다(" + (maxBytes / (1024 * 1024)) + "MB 이하만 사용할 수 있습니다).");

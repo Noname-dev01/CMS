@@ -1,13 +1,10 @@
 package com.cms.admin.media.service;
 
-import com.cms.admin.banner.domain.Banner;
-import com.cms.admin.banner.repository.BannerRepository;
-import com.cms.admin.board.domain.Post;
-import com.cms.admin.board.repository.PostRepository;
 import com.cms.admin.contentimage.config.ContentImageProperties;
 import com.cms.admin.contentimage.domain.ContentImage;
 import com.cms.admin.contentimage.domain.ContentImageRef;
 import com.cms.admin.contentimage.domain.ContentImageUsage;
+import com.cms.admin.contentimage.domain.ImageScope;
 import com.cms.admin.contentimage.repository.ContentImageRefRepository;
 import com.cms.admin.contentimage.repository.ContentImageRepository;
 import com.cms.admin.contentimage.repository.ContentImageUsageRepository;
@@ -18,11 +15,6 @@ import com.cms.admin.log.constant.AdminActionTypes;
 import com.cms.admin.media.dto.MediaDetailResponse;
 import com.cms.admin.media.dto.MediaPageResponse;
 import com.cms.admin.media.dto.MediaResponse;
-import com.cms.admin.permission.AdminFeature;
-import com.cms.admin.permission.AdminPermissionEvaluator;
-import com.cms.admin.permission.PermissionAction;
-import com.cms.admin.popup.domain.Popup;
-import com.cms.admin.popup.repository.PopupRepository;
 import com.cms.common.exception.ConflictException;
 import com.cms.common.exception.InvalidRequestException;
 import com.cms.common.exception.ResourceNotFoundException;
@@ -44,19 +36,21 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
  * 미디어 라이브러리 관리(PLAN-media-library.md). 권한은 컨트롤러의 {@code @RequirePermission(MEDIA, …)}가 판정하고, 이 서비스는 <b>출처별 가시성</b>을
- * 판정한다 — 게시판 본문 이미지({@code BOARD}·{@code NOTICE} 출처)는 ADMIN에게만 보이고 MANAGER는 라이브러리 계열 출처만 본다. 보이지 않는 이미지는
+ * 판정한다 — 게시판 본문 이미지({@code BOARD} 출처)는 ADMIN에게만 보이고 MANAGER는 라이브러리 계열 출처만 본다({@link ImageScope}). 보이지 않는 이미지는
  * 존재하지 않는 것과 같은 404다(ID를 짐작해도 받아 갈 수 없다, R1-3).
+ *
+ * <p>사용처 표시는 종류별 공급자({@link ImageUsageProviders})에 맡긴다 — 이 서비스는 배너·팝업·게시글을 직접 알지 않는다(PLAN-image-usage-provider.md D5).
  *
  * <p>감사 애너테이션은 이 최상위 진입점({@link #upload}·{@link #delete})에만 있다. 등록·제거의 공통 작업은 {@link MediaImageRegistrar}·{@link MediaImageRemover}가
  * 호출자 트랜잭션에 참여해 수행한다(R4-2).
@@ -66,29 +60,20 @@ import java.util.stream.Collectors;
 public class MediaService {
 
     static final String NOT_FOUND = "이미지를 찾을 수 없습니다.";
-    static final String HIDDEN_POST_LABEL = "권한이 없는 게시판의 게시글";
     private static final int MAX_CONFLICT_ITEMS = 5;
     private static final int MAX_KEYWORD_LENGTH = 200;
-
-    private static final Set<String> LIBRARY_SCOPES = Set.of(ContentImageService.SCOPE_LIBRARY, ContentImageService.SCOPE_BANNER,
-            ContentImageService.SCOPE_POPUP);
-    private static final Set<String> ALL_SCOPES = Set.of(ContentImageService.SCOPE_LIBRARY, ContentImageService.SCOPE_BANNER,
-            ContentImageService.SCOPE_POPUP, ContentImageService.SCOPE_BOARD, "NOTICE");
 
     private final ContentImageRepository imageRepository;
     private final ContentImageRefRepository refRepository;
     private final ContentImageUsageRepository usageRepository;
     private final ContentImageProperties properties;
-    private final PostRepository postRepository;
-    private final BannerRepository bannerRepository;
-    private final PopupRepository popupRepository;
     private final MediaImageRegistrar registrar;
     private final MediaImageRemover remover;
     private final AdminSecurityService adminSecurityService;
-    private final AdminPermissionEvaluator permissionEvaluator;
+    private final ImageUsageProviders usageProviders;
     private final FileStorage fileStorage;
 
-    /** @param origin ALL·LIBRARY·BANNER·POPUP·BOARD(NOTICE 포함). 호출자가 볼 수 없는 출처와의 교집합만 조회한다 */
+    /** @param origin ALL·LIBRARY·BANNER·POPUP·BOARD(대소문자 무시). 호출자가 볼 수 없는 출처와의 교집합만 조회한다 */
     @Transactional(readOnly = true)
     public MediaPageResponse list(String keyword, String origin, boolean unusedOnly, boolean selectableOnly, Pageable pageable) {
         // 전역 핸들러에 메서드 검증(ConstraintViolationException) 처리가 없어 @Size 대신 직접 400으로 거부한다(입력값은 문구에 싣지 않는다)
@@ -98,7 +83,7 @@ public class MediaService {
         Set<String> visible = visibleScopes(currentAuthentication());
         if (selectableOnly) {
             // 선택 모달용 — 호출자가 볼 수 있는 출처 중 라이브러리 계열만(게시판 출처는 ADMIN이어도 다른 곳에서 고를 수 없다)
-            visible = visible.stream().filter(LIBRARY_SCOPES::contains).collect(Collectors.toSet());
+            visible = visible.stream().filter(ImageScope::isLibrary).collect(Collectors.toSet());
         }
         Set<String> scopes = requestedScopes(visible, origin);
         Page<ContentImage> page = scopes.isEmpty()
@@ -165,7 +150,7 @@ public class MediaService {
         ImageFileValidator.validate(content, contentType, ContentImageService.LIMITS);
 
         ContentImage saved = registrar.register(content, contentType, file.getOriginalFilename(), uploaderId,
-                ContentImageService.SCOPE_LIBRARY, null, "");
+                ImageScope.LIBRARY, null, "");
         return MediaResponse.from(saved, 0);
     }
 
@@ -192,21 +177,18 @@ public class MediaService {
 
     /** ADMIN은 모든 출처, 그 밖(MANAGER)은 라이브러리 계열 출처만. */
     private Set<String> visibleScopes(Authentication authentication) {
-        return isAdmin(authentication) ? ALL_SCOPES : LIBRARY_SCOPES;
+        return isAdmin(authentication) ? ImageScope.allNames() : ImageScope.libraryNames();
     }
 
+    /** 출처 필터 — 대소문자를 무시하고 출처 이름과 정확히 같아야 한다(공백을 섞으면 400). 결과는 볼 수 있는 출처와의 교집합. */
     private static Set<String> requestedScopes(Set<String> visible, String origin) {
         if (origin == null || origin.isBlank() || "ALL".equalsIgnoreCase(origin)) {
             return visible;
         }
-        Set<String> requested = switch (origin.toUpperCase(java.util.Locale.ROOT)) {
-            case "LIBRARY" -> Set.of(ContentImageService.SCOPE_LIBRARY);
-            case "BANNER" -> Set.of(ContentImageService.SCOPE_BANNER);
-            case "POPUP" -> Set.of(ContentImageService.SCOPE_POPUP);
-            case "BOARD" -> Set.of(ContentImageService.SCOPE_BOARD, "NOTICE");
-            default -> throw new InvalidRequestException("지원하지 않는 출처입니다.");
-        };
-        return requested.stream().filter(visible::contains).collect(Collectors.toSet());
+        String requested = ImageScope.parse(origin.toUpperCase(Locale.ROOT))
+                .orElseThrow(() -> new InvalidRequestException("지원하지 않는 출처입니다."))
+                .name();
+        return visible.contains(requested) ? Set.of(requested) : Set.of();
     }
 
     private ContentImage visibleImage(java.util.Optional<ContentImage> found, Authentication authentication) {
@@ -233,57 +215,35 @@ public class MediaService {
 
     // ===================== 사용처 =====================
 
+    /**
+     * 참조 순서대로 사용처 라벨을 만든다. 종류별 공급자가 권한에 맞춰 제목을 채우고, 공급자가 없는(enum에 없는) 원문 종류는 {@code "<종류> #id"}다(Q4).
+     */
     private List<MediaDetailResponse.Usage> usages(List<ContentImageRef> refs, Authentication authentication) {
-        Map<String, List<Long>> idsByType = refs.stream().collect(Collectors.groupingBy(ContentImageRef::getOwnerType,
-                Collectors.mapping(ContentImageRef::getOwnerId, Collectors.toList())));
-
-        Map<Long, Banner> banners = byId(bannerRepository.findAllById(idsByType.getOrDefault(ContentImageService.OWNER_BANNER, List.of())),
-                Banner::getId);
-        Map<Long, Popup> popups = byId(popupRepository.findAllById(idsByType.getOrDefault(ContentImageService.OWNER_POPUP, List.of())),
-                Popup::getId);
-        Map<Long, Post> posts = byId(postRepository.findAllById(idsByType.getOrDefault(ContentImageService.OWNER_POST, List.of())),
-                Post::getId);
-        boolean canSeeBanners = permissionEvaluator.allows(authentication, AdminFeature.BANNER, PermissionAction.READ);
-        boolean canSeePopups = permissionEvaluator.allows(authentication, AdminFeature.POPUP, PermissionAction.READ);
+        Map<String, List<Long>> idsByType = new LinkedHashMap<>();
+        for (ContentImageRef ref : refs) {
+            idsByType.computeIfAbsent(ref.getOwnerType(), type -> new ArrayList<>()).add(ref.getOwnerId());
+        }
+        Map<String, Map<Long, String>> labelsByType = new HashMap<>();
+        idsByType.forEach((type, ids) -> usageProviders.find(type)
+                .ifPresent(provider -> labelsByType.put(type, provider.labels(ids, authentication))));
 
         List<MediaDetailResponse.Usage> result = new ArrayList<>();
         for (ContentImageRef ref : refs) {
-            String label = switch (ref.getOwnerType()) {
-                case ContentImageService.OWNER_BANNER -> {
-                    Banner banner = banners.get(ref.getOwnerId());
-                    yield banner != null && canSeeBanners ? "배너 · " + banner.getTitle() : "배너 #" + ref.getOwnerId();
-                }
-                case ContentImageService.OWNER_POPUP -> {
-                    Popup popup = popups.get(ref.getOwnerId());
-                    yield popup != null && canSeePopups ? "팝업 · " + popup.getTitle() : "팝업 #" + ref.getOwnerId();
-                }
-                case ContentImageService.OWNER_POST -> {
-                    Post post = posts.get(ref.getOwnerId());
-                    yield post != null && permissionEvaluator.allowsBoard(authentication, post.getBoardId(), PermissionAction.READ)
-                            ? "게시글 · " + post.getTitle()
-                            : HIDDEN_POST_LABEL;
-                }
-                default -> ref.getOwnerType() + " #" + ref.getOwnerId();
-            };
-            result.add(new MediaDetailResponse.Usage(ref.getOwnerType(), ref.getOwnerId(), label));
+            String label = labelsByType.getOrDefault(ref.getOwnerType(), Map.of()).get(ref.getOwnerId());
+            result.add(new MediaDetailResponse.Usage(ref.getOwnerType(), ref.getOwnerId(),
+                    label != null ? label : ref.getOwnerType() + " #" + ref.getOwnerId()));
         }
         return result;
     }
 
-    private static <T> Map<Long, T> byId(Collection<T> items, Function<T, Long> idOf) {
-        return items.stream().collect(Collectors.toMap(idOf, Function.identity(), (a, b) -> a));
-    }
-
-    /** 409 메시지용 요약 — 종류와 ID만 싣는다(제목은 권한에 따라 상세 조회가 채운다). 최대 {@value #MAX_CONFLICT_ITEMS}건 + "외 N건". */
-    private static String describe(List<ContentImageRef> refs) {
+    /**
+     * 409 메시지용 요약 — 종류와 ID만 싣는다(제목은 권한에 따라 상세 조회가 채운다). 최대 {@value #MAX_CONFLICT_ITEMS}건 + "외 N건".
+     * 종류 이름은 공급자가 DB 없이 주므로 삭제 트랜잭션의 잠금 순서에 끼어들지 않는다.
+     */
+    private String describe(List<ContentImageRef> refs) {
         Set<String> parts = new LinkedHashSet<>();
         for (ContentImageRef ref : refs) {
-            String kind = switch (ref.getOwnerType()) {
-                case ContentImageService.OWNER_BANNER -> "배너";
-                case ContentImageService.OWNER_POPUP -> "팝업";
-                case ContentImageService.OWNER_POST -> "게시글";
-                default -> ref.getOwnerType();
-            };
+            String kind = usageProviders.find(ref.getOwnerType()).map(ImageUsageProvider::kindName).orElse(ref.getOwnerType());
             parts.add(kind + " #" + ref.getOwnerId());
         }
         List<String> shown = parts.stream().limit(MAX_CONFLICT_ITEMS).toList();

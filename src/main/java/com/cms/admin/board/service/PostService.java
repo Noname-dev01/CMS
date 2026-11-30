@@ -14,6 +14,8 @@ import com.cms.admin.board.dto.response.PostSummaryResponse;
 import com.cms.admin.board.repository.BoardRepository;
 import com.cms.admin.board.repository.PostAttachmentRepository;
 import com.cms.admin.board.repository.PostRepository;
+import com.cms.admin.contentimage.domain.ImageOwnerType;
+import com.cms.admin.contentimage.domain.ImageScope;
 import com.cms.admin.contentimage.service.ContentImageService;
 import com.cms.admin.contentimage.service.ContentImageThumbnailService;
 import com.cms.admin.log.annotation.AdminActionLogged;
@@ -108,8 +110,8 @@ public class PostService {
                         .publishEnd(period.end())
                         .build()
         );
-        Set<Long> refs = contentImageService.replaceRefs(ContentImageService.OWNER_POST, saved.getId(),
-                ContentImageService.SCOPE_BOARD, boardId, content.imageIds(), Boolean.TRUE.equals(board.getBodyImageYn()));
+        Set<Long> refs = contentImageService.replaceRefs(ImageOwnerType.POST, saved.getId(),
+                ImageScope.BOARD, boardId, content.imageIds(), Boolean.TRUE.equals(board.getBodyImageYn()));
         if (request.getCoverImageId() != null) {
             applyCoverImage(saved, request.getCoverImageId(), refs);
         }
@@ -157,8 +159,8 @@ public class PostService {
         Set<Long> refs = null;
         if (content != null) {
             // 게시글 행 잠금 안에서 본문과 참조를 함께 바꾼다 — 같은 게시글의 동시 저장이 직렬화된다
-            refs = contentImageService.replaceRefs(ContentImageService.OWNER_POST, target.getId(),
-                    ContentImageService.SCOPE_BOARD, boardId, content.imageIds(), Boolean.TRUE.equals(board.getBodyImageYn()));
+            refs = contentImageService.replaceRefs(ImageOwnerType.POST, target.getId(),
+                    ImageScope.BOARD, boardId, content.imageIds(), Boolean.TRUE.equals(board.getBodyImageYn()));
         }
         // 대표 이미지(PR 5 D3): 키가 있으면 그 값(null = 해제)이 우선이고, 키 없이 본문만 바뀌었을 때는 저장 시점의 현재 대표가 새 참조에 남아 있는지로
         // 자동 해제를 정한다 — 낡은 화면이 보낸 값이 아니라 DB 값 기준이라 다른 관리자가 그 사이 바꾼 대표를 덮어쓰지 않는다
@@ -168,7 +170,7 @@ public class PostService {
             } else {
                 Set<Long> current = refs != null
                         ? refs
-                        : contentImageService.findReferencedImageIds(ContentImageService.OWNER_POST, target.getId());
+                        : contentImageService.findReferencedImageIds(ImageOwnerType.POST, target.getId());
                 applyCoverImage(target, request.getCoverImageId(), current);
             }
         } else if (refs != null && target.getCoverImageId() != null && !refs.contains(target.getCoverImageId())) {

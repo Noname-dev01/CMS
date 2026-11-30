@@ -1,8 +1,8 @@
 package com.cms.publicweb.banner;
 
 import com.cms.admin.banner.repository.BannerRepository;
+import com.cms.admin.contentimage.domain.ImageOwnerType;
 import com.cms.admin.contentimage.service.ContentImageFiles;
-import com.cms.admin.contentimage.service.ContentImageService;
 import com.cms.admin.media.service.MediaImageLookup;
 import com.cms.common.storage.FileStorage;
 import com.cms.common.storage.StorageFileNotFoundException;
@@ -48,7 +48,7 @@ public class PublicBannerService {
     @Transactional(readOnly = true)
     public Optional<PublicBannerImageRef> findDisplayableImage(Long id) {
         return bannerRepository.findDisplayableById(id, LocalDateTime.now(clock))
-                .flatMap(banner -> imageLookup.forOwner(ContentImageService.OWNER_BANNER, banner.getId()))
+                .flatMap(banner -> imageLookup.forOwner(ImageOwnerType.BANNER, banner.getId()))
                 .map(image -> new PublicBannerImageRef(image.storageKey(), image.namespace(), image.contentType()));
     }
 

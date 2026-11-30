@@ -33,4 +33,9 @@ public class ContentImageRef {
         this.ownerId = ownerId;
         this.imageId = imageId;
     }
+
+    /** 서비스 경계의 소유자 종류로 만든다 — DB 값은 {@link ImageOwnerType#name()}이다(PLAN-image-usage-provider.md D2). */
+    public ContentImageRef(ImageOwnerType ownerType, Long ownerId, Long imageId) {
+        this(ownerType.name(), ownerId, imageId);
+    }
 }

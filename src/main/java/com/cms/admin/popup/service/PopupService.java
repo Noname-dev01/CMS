@@ -2,9 +2,10 @@ package com.cms.admin.popup.service;
 
 import com.cms.admin.contentimage.domain.ContentImage;
 import com.cms.admin.contentimage.domain.ContentImageRef;
+import com.cms.admin.contentimage.domain.ImageOwnerType;
+import com.cms.admin.contentimage.domain.ImageScope;
 import com.cms.admin.contentimage.repository.ContentImageRefRepository;
 import com.cms.admin.contentimage.service.ContentImageFiles;
-import com.cms.admin.contentimage.service.ContentImageService;
 import com.cms.admin.log.annotation.AdminActionLogged;
 import com.cms.admin.log.constant.AdminActionTypes;
 import com.cms.admin.media.service.MediaImageInfo;
@@ -89,7 +90,7 @@ public class PopupService {
     public List<PopupResponse> getPopups() {
         LocalDateTime now = LocalDateTime.now(clock);
         List<Popup> popups = popupRepository.findAllByOrderByIdDesc();
-        Map<Long, MediaImageInfo> images = imageLookup.forOwners(ContentImageService.OWNER_POPUP, popups.stream().map(Popup::getId).toList());
+        Map<Long, MediaImageInfo> images = imageLookup.forOwners(ImageOwnerType.POPUP, popups.stream().map(Popup::getId).toList());
         return popups.stream()
                 .map(popup -> PopupResponse.summaryOf(popup, now, images.get(popup.getId())))
                 .toList();
@@ -156,7 +157,7 @@ public class PopupService {
                     throw new AccessDeniedException("인증 정보를 확인할 수 없습니다.");
                 }
                 stored = imageRegistrar.register(imageBytes, imageType, image.getOriginalFilename(), uploaderId,
-                        ContentImageService.SCOPE_POPUP, null, STORAGE_NAMESPACE);
+                        ImageScope.POPUP, null, STORAGE_NAMESPACE);
             } else {
                 stored = imageSelector.select(selectedImageId, MAX_FILE_SIZE, LIMITS, "팝업");
             }
@@ -181,7 +182,7 @@ public class PopupService {
                 .updateDate(now)
                 .build());
         if (stored != null) {
-            refRepository.save(new ContentImageRef(ContentImageService.OWNER_POPUP, saved.getId(), stored.getId()));
+            refRepository.save(new ContentImageRef(ImageOwnerType.POPUP, saved.getId(), stored.getId()));
         }
         return PopupResponse.detailOf(saved, now, stored == null ? null : MediaImageInfo.from(stored));
     }
@@ -241,7 +242,7 @@ public class PopupService {
         popupRepository.delete(target);
         // 이미지 행을 먼저 잠그고 자기 참조를 지운 뒤, 직접 업로드 출처이고 다른 참조가 없으면 이미지·파일(커밋 후)까지 정리한다
         if (snapshot.getImageId() != null) {
-            imageRemover.detachOwner(ContentImageService.OWNER_POPUP, id, snapshot.getImageId());
+            imageRemover.detachOwner(ImageOwnerType.POPUP, id, snapshot.getImageId());
         }
         return snapshot;
     }
@@ -265,7 +266,7 @@ public class PopupService {
 
     private MediaImageInfo imageOf(Popup popup) {
         return popup.getPopupType() == PopupType.IMAGE
-                ? imageLookup.forOwner(ContentImageService.OWNER_POPUP, popup.getId()).orElse(null)
+                ? imageLookup.forOwner(ImageOwnerType.POPUP, popup.getId()).orElse(null)
                 : null;
     }
 
