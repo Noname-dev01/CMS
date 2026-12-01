@@ -1,0 +1,251 @@
+# 병행 작업 — worktree·Orca 팀원 운영 규칙
+
+> **기계 장치(명령·옵션·메일·재시도·해제)의 원본은 `orca skills get orchestration`과 `orca skills get orca-cli`다.** 이 문서는 CMS가 더하는 규칙과 **가이드와 다르게 하는 것(이유 포함)**만 둔다. 기준 Orca 1.4.284(2026-12-01).
+> 가이드가 이미 말하는 내용(`worker_done`·`escalation` 처리 일반론, 4명 안팎, 폴링 금지 등)은 다시 쓰지 않는다 — 가이드 "Recipe"·"To talk to a worker" 절을 본다.
+> 관찰 사실에는 성격과 확인일을 붙인다. Orca 버전이 바뀌면 다시 확인한다.
+
+## 1. 운영 방식
+
+- **기본은 오케스트레이션**이다. 메인 체크아웃 세션 하나가 **팀장**, worktree마다 **팀원** 한 명이 일한다.
+- **hand-off(결과를 돌려받지 않고 넘기기)와 에이전트 교체(Claude → codex)는 사용자가 요청하거나 승인할 때만** 한다. 작업 방식·규칙·승인 방식이 달라지므로 사용자 결정이다.
+- 에이전트끼리는 Orca 메일(`send`·`reply`·`check`)로만 연락한다. 터미널에 직접 쳐 넣지 않는다(가이드 "Messaging agents").
+- **팀장**은 배정·조율·사용자 창구만 한다. 코드를 고치지 않고, **메인 체크아웃에서 브랜치를 만들거나 바꾸지 않는다.** 직접 고칠 일(문서 등)은 자기 worktree를 따로 만들어 들어간다.
+  - 사례: 2026-11-26 팀장이 메인 체크아웃에서 `git switch -c`로 브랜치를 만들자 같은 디렉터리의 다른 세션 작업 트리가 함께 옮겨졌다.
+- **팀원**은 worktree 하나에 한 명이고 그 작업의 `/feature` 전 단계(정찰~커밋·PR)를 맡는다.
+
+## 2. 시작 전 (팀장)
+
+1. 이슈의 선행 조건과 `deferred`·`blocked` 라벨을 확인한다.
+2. 큰 작업의 설계 질문을 먼저 끝내고 작은 작업을 시작한다(질문이 몰리지 않게).
+3. **충돌 점검**: 메인 체크아웃과 모든 worktree의 `git status --short`, `git diff --stat origin/master...<브랜치>`를 모아 새 작업이 고칠 파일과 겹치는지 본다. 겹치면 스펙에 적고(누가 어떤 변경을 하는지) 순서를 사용자에게 묻는다.
+4. **사용량 확인**: 팀원을 띄우기 전과 깨어날 때마다 `orca account list --json`의 `rateLimits.claude`를 본다. 5시간 창(`session`)이나 `weekly` 중 하나라도 `usedPercent` 90% 이상이면 codex로 띄우기·넘기기를 **사용자에게 제안**한다(결정은 사용자). 팀장·팀원은 같은 Claude 계정이라 한쪽이 바닥나면 둘 다 멈춘다.
+   - `rateLimits`가 없거나 `null`·`status`가 `ok`가 아님·`error`·`updatedAt`이 낡았으면 "사용량 모름"으로 보고만 하고 막지 않는다.
+   - (1.4.284 실측, 2026-12-01 — 미문서화 출력이라 바뀔 수 있다. `updatedAt` 갱신 주기는 부록 U3.)
+5. **작업 묶음마다 `orca orchestration run-create --objective "<목적>"`으로 새 Run**을 만들고 Run id를 사용자에게 알린다. 실제 작업을 시험 Run에 섞지 않는다(2026-11-30 실제 작업이 시험 Run에 들어갔던 사례).
+
+## 3. worktree 만들기 — 가이드와 다른 점
+
+가이드는 "직접 checkout을 만들지 말고 `worker-start`가 만들게 하라"고 한다. **CMS는 worktree를 먼저 만든다.** 이유: `worker-start`에는 `--branch`가 없어(1.4.284 `--help`) 새 worktree가 Orca 접두사 브랜치(예: `Noname-dev01/<이름>`)가 되고, 브랜치 전략(`feat/`·`fix/` 등 접두사)을 지킬 수 없다.
+
+```
+git ls-remote --heads origin <접두사/이름>
+orca worktree create --name <이름> --branch <접두사/이름> --base-branch origin/master --no-parent
+```
+
+- 만들기 전에 `git ls-remote`로 원격에 같은 이름이 없는지 본다. 있으면 Orca가 브랜치 이름에 숫자 접미사를 붙인다(1.4.284 실측, 2026-12-01 — 원격 `origin/chore/parallel-work-rules`가 남아 `-2`가 붙음).
+- `<repoId>`와 경로는 결과의 `id`(또는 `orca repo list --json`)에서 얻는다.
+
+## 4. 팀원 시작 — CMS 고유
+
+스펙은 **팀장 scratchpad에 파일로** 쓰고 `--spec-file`로 넘긴다(여러 줄이라 가이드가 파일을 권한다). **worktree 안에 인수인계 파일을 두지 않는다** — `--spec-file`은 내용을 프롬프트로 넘기므로 둘 이유가 없고, 남은 추적 안 된 파일이 자동 정리를 막는다.
+
+```
+orca orchestration worker-start --environment local --spec-file <scratchpad의 스펙 경로> \
+  --task-title "<제목>" --worktree id:<repoId>::<경로> --agent <claude|codex> [--model gpt-6.1-sol]
+```
+
+- codex면 `--model gpt-6.1-sol`을 명시한다(`worker-start --agent codex --model …` 수용 여부는 부록 U6).
+- 새 worktree를 `worker-start`가 만들지 않으므로 `--worktree`는 3절에서 만든 것을 가리킨다.
+- 끝난 팀원은 `worker_done` 약 2분 뒤 자동 해제된다(가이드·`worker-release --help`). 따로 놓아 주지 않는다.
+
+**스펙 필수 항목**
+
+| 항목 | 내용 |
+|---|---|
+| 무엇을·왜 | 배경과 **이미 받은 사용자 결정**(다시 묻지 않게) |
+| 확인된 사실 | 기준 커밋·파일·줄 번호와 "다시 확인할 것" 표시(추측과 사실을 나눈다) |
+| 위험 영역·경로 | 예상 영역과 정식/경량 — **판정은 팀원이 직접** 한다 |
+| 병행 주의 | 충돌 점검 결과, 다른 세션이 쓰는 위치, 메인 체크아웃은 건드리지 않음 |
+| 배정 자원 | 앱 포트(8081부터)·일회용 DB 포트(3397부터), 겹치지 않게 |
+| 첫 할 일 | 읽을 문서, `/feature` 호출 인자, 남은 단계 순서 |
+| 결과물·완료 증거 | PR 번호, 시험 결과 등 `worker_done`에 담을 것 |
+| 읽을 규칙 파일 | 루트 `CLAUDE.md`, 손댈 패키지의 `CLAUDE.md`, 이 문서, 절차 `SKILL.md` 경로 |
+| 커밋 규칙 | 한국어, 본문 필수, attribution 줄 금지, 커밋·PR 텍스트에 모델명 금지 |
+| **시작 확인 단계** | 시작하면 파일을 바꾸기 전에 `git status --short`·`git log --oneline origin/master..HEAD`·`gh pr list --head <브랜치> --state all`을 보고(조회가 실패하면 "조회 실패"로 적는다 — "흔적 없음"과 구분), 그 결과를 담아 `ask`로 팀장에게 시작 확인을 보낸 뒤 **답을 받고 나서** 시작한다. 팀장이 "처음"이면 처음부터, "재시도"면 답에 적힌 위치와 결정대로 이어 간다 |
+| codex 대체 규칙 | "codex로 실행되면 `docs/parallel-work.md` 7절의 대체 규칙을 따른다" 한 줄 |
+
+시작 확인 단계와 codex 한 줄은 **처음부터 항상** 넣는다. 재시도(6절)는 원래 Task의 스펙을 그대로 다시 쓰고 새 스펙을 함께 줄 수 없기 때문이다(`worker-start`는 `--task`·`--spec`·`--spec-file` 중 하나만 받음, 1.4.284 `--help`). 재시도 판정은 Task·Dispatch 이력을 아는 **팀장**이 한다.
+
+## 5. 진행 중 공통
+
+- **포트**: 세션마다 다른 `SERVER_PORT`(8081부터)를 쓰고, 띄우기 전에 비어 있는지 확인한다.
+- **앱 종료**: 띄울 때 그 포트를 쓰는 PID를 기록하고 끌 때 대조한다. 포트만 보고 끄지 않는다. 자기 worktree의 프로세스인지 확인되지 않으면 사용자에게 묻는다. 실기 검증이 끝나면 바로 끈다.
+- **dev DB는 모든 세션이 공유**한다. 임시 데이터는 세션을 구분할 이름(예: 이슈 번호)으로 만들고 끝나면 자기 것만 지운다. 실기는 일회용 DB(포트 3397부터)를 권한다.
+- **완료 표시**: 이전 작업의 계획 인덱스·계획서 완료 표시는 먼저 PR을 만드는 세션 하나만 한다. 열린 PR에 같은 수정이 있으면 하지 않는다.
+- **`master` 반영**: 다른 PR이 머지될 때마다 하지 않고, 코드 리뷰 뒤(로컬 전체 시험이 필요한 변경이면 그 시험 전) 한 번 한다. 충돌이 예상되면 앞당긴다. PR을 만든 뒤 `master`가 앞서면 `strict` 때문에 다시 반영한다. 재시험 범위는 루트 `CLAUDE.md` 작업 방식 4항.
+- **함정 공유**: 다른 세션도 겪을 실행·검증 함정은 작업이 끝날 때가 아니라 발견 즉시 기록한다(Claude는 메모리, codex는 팀장에게 `ask`로 알리고 팀장이 사용자에게 보고).
+- **질문 경계**: 팀원의 `ask` 중 **사실 확인**(코드·문서·다른 worktree 상태)은 팀장이 확인해 답한다. **사용자 결정**(경로 확인, grilling, 계획 승인, 커밋·PR·이슈 등록 확인, 범위 변경)은 팀장이 대신 답하지 않는다 — 팀원이 사용자에게 직접 묻게 하거나, 팀장이 사용자에게 물어 답을 그대로 전한다.
+- **팀원 사용량 한도**(`usageLimitReached`)는 `escalation`으로 온다(1.4.277 실측, 2026-11-26). 처리는 6절 4번.
+
+**동시 실행 제한**: 개수 제한은 두지 않는다. 아래 신호가 나오면 원인이 자원인지 단독 재실행으로 확인하고, 자원이면 제한을 제안한다.
+
+| 신호 | 대응 |
+|---|---|
+| 겹쳐 돌린 시험이 실패했는데 단독 실행에서는 통과 | 로컬 전체 시험을 동시에 1개로 제한 |
+| 로컬 전체 시험(브라우저 제외 + 브라우저)이 15분 초과(2026-11-23 실측 10~12분) | 메모리·CPU를 재고 제한 검토 |
+| 메모리 부족 오류, 시험용 DB 기동 실패, PC가 눈에 띄게 느려짐 | 겹친 실행을 줄이고 사용자에게 보고 |
+
+## 6. 멈춤·교체
+
+1. 멈춘 팀원은 가이드대로 판단한다(`lost`면 `orca orchestration worker-show`).
+2. **재시도 전 대조**(팀장이 한다): 이전 Dispatch가 settled인지(`worker-show`), 그 worktree에서 도는 앱·시험 프로세스(PID), `git status`·로컬 커밋, 원격 브랜치·PR(`gh pr list --head <브랜치> --state all`), 답하지 않은 질문(`inbox --run`). 이미 커밋·PR까지 갔으면 "어디부터"를 정리해 둔다.
+3. **같은 Task**로 다시 시작한다. 새 Task로 "이어받기"를 만들면 원래 Task가 `ready`로 남는다(2026-11-30 실제 사례).
+
+   ```
+   orca orchestration worker-start --environment local --task <taskId> --retry-of <dispatchId> \
+     --worktree id:<repoId>::<경로> --agent <id> [--model gpt-6.1-sol]
+   ```
+
+   `--retry-of`는 배치를 물려받지 않으므로 `--worktree`·`--agent`를 다시 준다(가이드·`--help`). 스펙은 원래 Task의 것이다.
+4. **추가 지시는 밀어 넣지 않는다.** 재시도한 팀원이 4절의 시작 확인 `ask`를 보내면, 팀장은 그 Task에 이전 Dispatch가 있는지(`worker-list --run`) 보고 "처음" 또는 "재시도: 어디부터·받은 결정"을 `reply`한다(2번 대조 결과와 `inbox --run`의 이전 사용자 결정을 담는다). 사용자 결정이 필요한 내용이면 사용자에게 먼저 묻는다.
+5. **사용량 한도 `escalation`이거나 사용량 90% 이상**이면 codex 재시도(`--agent codex --model gpt-6.1-sol`)를 사용자에게 제안한다. 사용량을 모르면 보고만 한다(2절 4번).
+6. Task를 포기하면 팀원을 멈춘 뒤 `orca orchestration task-update --id <task> --status failed --result cancelled`(`task-update --help`).
+
+## 7. codex 대행
+
+Claude 사용량이 바닥나 팀장이 멈췄을 때를 위한 절이다. **사용자가** 메인 폴더에서 codex를 열고 "`docs/parallel-work.md` 7절을 읽고 Run `<id>`를 이어 가"라고 지시한다. 이 절은 Claude 전용 개념(스킬 호출·메모리·질문 창) 없이 읽히도록 파일 경로와 명령으로 쓴다.
+
+**codex 팀장 순서**
+
+1. `orca orchestration run-use --id <runId>`(Resume coordinating a Run — 인계 동작은 이 절 끝의 "인계 시험 결과")
+2. `orca orchestration inbox --terminal run:<runId> --full`, `worker-list --run <runId>`, `task-list --run <runId>`로 밀린 메일·상태를 본다.
+3. 멈춘 Task마다 6절 2번 대조 → 같은 Task로 재시도(6절 3번).
+4. 사용자 승인이 필요한 일은 사용자에게 직접 묻는다.
+
+**팀장은 한 명**이다. 대행이 시작되면 원래 Claude 팀장은 사용자 지시 없이 `run-use`로 되찾지 않는다.
+
+**인계가 실패하면**(`run-use` 거부, 메일 미수신) 오케스트레이션 없이 사용자와 직접 이어 간다. 다만 인계 실패는 옛 팀원이 끝났다는 증거가 아니므로, **편집하기 전에** 6절 2번 대조를 그대로 한다 — 옛 Dispatch가 settled인지(`worker-show`), 그 worktree에서 도는 앱·시험·에이전트 프로세스가 없는지. 살아 있으면 사용자 승인으로 `worker-stop` 뒤 다시 확인한다. Orca 장애 등으로 **확인할 수 없으면 조회(`git status`·`git log`·`gh pr list --head <브랜치> --state all`)만 하고 작업 재개를 보류**한 채 사용자에게 알린다 — worktree 하나에 에이전트 한 명.
+
+**codex일 때 대신 지킬 것** — Claude Code의 훅·자동 로드·스킬·메모리는 codex에서 작동한다는 근거가 없다(관찰, 2026-12-01). 훅 파일(`.claude/hooks/protect-files.js`·`protect-temp-writes.js`)이 바뀌면 이 표도 바꾼다.
+
+| 장치(Claude 전용) | codex가 대신 지킬 것 |
+|---|---|
+| H1 `protect-files.js` — 마이그레이션 | `src/main/resources/db/migration/`·`src/main/java/db/migration/`의 파일은 수정 전에 `git cat-file -e origin/master:<경로>`로 확인한다. 있으면(종료 코드 0) 고치지 않고 새 버전 파일을 만든다 |
+| H1 `protect-files.js` — `.env` | `.env`·`.env.*` 파일은 편집하지 않는다(`.env.example`만 허용) |
+| H2 `protect-temp-writes.js` | 시스템 임시 폴더(`/tmp`·`$TEMP`·`AppData/Local/Temp`)와 드라이브 루트에 쓰지 않는다. 임시 파일은 저장소 밖 `~/codex-scratch/<작업명>/`에 둔다 |
+| H3 디렉터리별 `CLAUDE.md` 자동 로드 | 손댈 패키지 디렉터리의 `CLAUDE.md`를 직접 읽는다(루트 `CLAUDE.md`의 "지침 파일 지도" 표가 위치를 알려 준다) |
+| H4 스킬(`/feature`·`commitPR` 등) | 절차는 `~/claude-skills/projects/cms/skills/<이름>/SKILL.md`를 읽고 따른다. 그 안의 Claude 전용 실행 지시는 아래 표대로 바꾼다 |
+| H5 메모리 | 메모리를 읽을 수 없다. 스펙과 이 문서만 근거로 하고, 모르면 사용자에게 묻는다 |
+| 커밋 규칙 | 4절의 커밋 규칙(한국어, 본문 필수, attribution 줄 금지, 모델명 금지)을 그대로 지킨다 |
+
+H4 안의 Claude 전용 지시 대체:
+
+| SKILL.md의 지시 | codex가 할 일 |
+|---|---|
+| `Skill` 도구 호출 | 그 스킬의 `SKILL.md`를 직접 읽고 따른다 |
+| `Agent` 서브에이전트 위임(`feature`의 3파일 이상 위임 등) | 위임 없이 직접 구현한다. 다른 에이전트에 맡기려면 사용자 승인 뒤 Orca 팀원으로 한다 |
+| `run_in_background`·완료 알림 | 포그라운드로 실행해 끝까지 기다린다(긴 시험이면 사용자에게 알린다) |
+| `AskUserQuestion` 질문 창 | 같은 선택지를 글로 보여 주고 사용자에게 직접 묻는다 |
+| 그 밖에 대응이 없는 지시 | 멈추고 사용자에게 묻는다(임의로 생략하지 않는다) |
+
+**codex가 Orca 명령을 쓰려면**: codex(Windows `sandbox = "elevated"`)는 샌드박스 안에서 Orca 설치 폴더에 접근하지 못한다 — 이름으로도 전체 경로로도 `CommandNotFoundException`(`ObjectNotFound`). 그래서 `~/.codex/rules/default.rules`에 아래 허용 규칙을 두어 `orca orchestration …`을 승인 없이 샌드박스 밖에서 실행하게 한다(2026-12-01 사용자 설정). 규칙이 없으면 Orca 명령마다 사용자 승인이 필요하다.
+
+```
+prefix_rule(
+    pattern = ["orca", "orchestration"],
+    decision = "allow",
+)
+prefix_rule(
+    pattern = ["orca", "skills", "get"],
+    decision = "allow",
+)
+```
+
+두 번째 규칙은 codex 팀원이 시작할 때 읽는 가이드(`orca skills get orchestration`)용이다(아래 codex 팀원 시험).
+
+**인계 시험 결과**(2026-12-01, Orca 1.4.284·codex v0.172.0, 원래 Claude 팀장이 살아 있는 상태):
+
+| 확인 | 결과 |
+|---|---|
+| codex의 `run-use --id <시험 Run>` | 성공 — codex가 팀장이 됐다 |
+| 넘겨받은 codex의 `worker-start --task … --worktree current --agent claude` | 성공 |
+| 팀원의 `worker_done` | Orca가 codex를 깨웠고 codex가 `check`로 받았다. 원래 팀장이 같은 Run을 `check`하면 `consumer_fenced`로 거부된다 |
+| 승인 | 위 허용 규칙으로 0회 |
+| 원래 팀장의 `run-use` | 거부 없이 받아들여진다 — 그래서 "원래 팀장은 사용자 지시 없이 되찾지 않는다"는 사람이 지키는 규칙이다 |
+
+원래 팀장이 **한도로 멈춘** 상태의 인계는 재현하지 못했다(부록 U1).
+
+**codex 팀원 시험 결과**(2026-12-01, codex 팀장이 `worker-start --agent codex --model gpt-6.1-sol`):
+
+| 확인 | 결과 |
+|---|---|
+| codex 팀원 시작 | 성공(`agent=codex/gpt-6.1-sol`) |
+| 팀원의 `worker_done`(`orca orchestration send --type worker_done …`) | 허용 규칙으로 실행돼 codex 팀장이 받았다 |
+| 팀원 시작 직후 `orca skills get orchestration` | 허용 규칙(`orca orchestration`) 밖이라 샌드박스 밖 실행 승인 창에서 멈췄다(`needs-input` escalation) — `["orca", "skills", "get"]` 허용 규칙도 둔다 |
+
+**메일이 가는 곳**(같은 시험 관찰): 팀장 터미널 앞으로 보낸 메일은 그 Run의 팀장 메일함으로 간다. 팀장을 되찾으면 옛 팀장 터미널 앞 메일도 새 팀장이 받고, 팀장이 없는 Run에 쌓인 메일은 아무도 깨우지 않는다. 그래서 자리를 잃은 codex 팀장은 메일로 다시 부를 수 없고 사용자가 그 탭에 직접 지시해야 한다 — "원래 팀장은 되찾지 않는다" 규칙의 이유다.
+
+## 8. 머지 후 정리
+
+- **계기**: 사용자가 "머지했어"라고 할 때(머지 예약 PR 포함, `docs/development-workflow.md` "머지 예약" 5번). **어느 세션이든**(팀장이 바뀌었어도) `commitPR` 9단계로 처리한다. 대상은 `gh pr view`·`git worktree list`로 찾는다. 팀원은 이미 자동 해제됐으므로(2분) 팀원이 정리하지 않는다.
+- **자동 정리 전제**(Orca 1.4.284, 2026-12-01 관찰): Orca의 "병합된 워크스페이스 삭제"는 매시간 검사하고 마지막 활동 1시간 뒤부터 대상이다. `orca workspace cleanup run`도 1시간 조건을 건너뛰지 못한다(`cleanup run --help` "nothing is forced") — 즉시 지우려면 점검 뒤 수동 정리(4번).
+
+**① 머지 확인** → **② 정리 전 점검**(이 점검이 근거다):
+
+| 점검 | 내용 |
+|---|---|
+| 터미널 | `orca terminal list`에서 그 worktree 경로의 터미널. 세션이 살아 있으면 자동 정리가 `terminal-running`으로 유지한다(#326 관찰) — 목록을 보이고 닫을지 승인을 받는다 |
+| codex broker | 명령줄 `--cwd`가 그 worktree인 `app-server-broker.mjs` 프로세스. 살아 있으면 자동 삭제가 "open in another program"으로 실패해 worktree가 반쯤 지워진 채 남고, 이후 자동 정리는 다시 시도하지 않는다(2026-11-26 #323·#330 관찰). 살아 있는 프로세스만 종료 승인 대상이다. 낡은 `broker.json`만 있는 경우는 부록 U4 |
+| 추적 안 된 변경 | `git status --porcelain`에 변경이나 추적 안 된 파일이 있으면 `uncommitted-changes`로 유지된다(#333 관찰) — 목록을 보이고 처리를 묻는다 |
+| 무시된 파일 | 아래 목록 |
+
+`orca workspace cleanup preview`는 참고만 한다. 마지막 활동 1시간 전에는 `recently-active`가 다른 사유보다 먼저 나오므로 깨끗하다는 증거가 아니다. `preview`(현재 판정)와 `report`(지난 검사)는 조회만 한다.
+
+**무시된 파일** — 메인 폴더 같은 경로에 같은 내용이 없는 무시 파일이 있으면 worktree가 `ignored-files`로 유지된다(2026-11-26 #323 관찰). **"무시된 파일이 있는 워크스페이스 유지" 설정은 끄지 않는다.**
+
+| 파일 | 처리 |
+|---|---|
+| `docs/screenshots/**` | 메인 폴더 같은 경로로 복사한다(worktree 원본은 둔다). 이름이 같고 내용이 다르면 덮어쓰지 않고 묻는다 |
+| `data/**` | 복사하거나 바로 지우지 않는다. 출처(시험·실기)와 dev DB 참조를 확인해 목록을 보이고 **삭제 승인**을 받는다. Gradle 시험은 `build/test-file-storage`에 쓰므로(PLAN-test-data-leak.md) 2026-11-26 이후 `data/**`는 실기(`bootRun`)나 IDE 단독 실행의 것이다 |
+| `.playwright-mcp/` | 삭제 승인을 받는다(playwright MCP 출력 위치 변경 가능 여부는 부록 U5) |
+| 그 밖(`.env.dev` 등) | 건드리지 않고 보고만 한다 |
+
+처리한 뒤 `git status --porcelain --ignored`로 직접 다시 본다(빌드 산출물 `build/`·`.gradle/`·`node_modules/` 외에 남은 것이 없어야 한다).
+
+**③ 기본은 자동 정리에 맡긴다.** 마지막 활동 1시간 뒤 검사가 지난 다음 `orca workspace cleanup report`로 삭제됐는지 확인하고, 남았으면 사유를 사용자에게 보고한다.
+
+**④ 즉시 수동 정리는 사용자가 요청할 때만** 한다. 순서:
+
+1. 커밋 전 변경이 없고 세션이 idle인지 확인한다.
+2. **브랜치 내용이 squash 커밋과 같은지 고정 범위로 정확 비교한다.** `patch-id`는 공백 차이를 무시하므로 쓰지 않는다.
+
+   ```
+   gh pr view <번호> --json headRefOid,mergeCommit   # <PR head> = headRefOid, <squash> = mergeCommit.oid
+   git fetch origin
+   git cat-file -e <PR head>^{commit} && git cat-file -e <squash>^{commit}
+   B=$(git merge-base <PR head> <squash>^)
+   git diff $B <PR head> > <scratchpad>/branch.diff
+   git diff <squash>^ <squash> > <scratchpad>/squash.diff
+   cmp <scratchpad>/branch.diff <scratchpad>/squash.diff
+   ```
+
+   **각 명령의 종료 코드를 하나씩 확인한다**(프로세스 치환 `diff <(…) <(…)`는 안쪽 `git` 실패를 삼켜 빈 출력끼리 "같음"이 되므로 쓰지 않는다). 객체 조회·`merge-base`·`diff` 저장 중 하나라도 실패하거나, 저장한 파일이 비었거나, `cmp`가 0이 아니면 **삭제를 멈추고 보고**한다.
+3. 무시된 파일을 위 표대로 처리한다.
+4. broker 종료: PID와 자식 프로세스를 보이고 **승인**을 받는다. 종료 직전에 PID와 명령줄을 다시 확인하고 **그 프로세스 트리만** 종료한다.
+5. `orca worktree rm`을 `--force` 없이 실행한다.
+6. 로컬 브랜치는 `git branch -d`로 지운다. **거부되면 멈추고 보고**한다. `-D`는 승인 없이 쓰지 않는다.
+
+## 9. hand-off (사용자가 요청할 때만)
+
+결과를 돌려받지 않고 넘길 때다. 가이드 "Full Handoffs"의 `worktree create --agent --prompt` 한 번으로 한다. **CMS가 더하는 점**: `--branch`로 브랜치 전략의 이름을 주고, 인수인계는 프롬프트로만 한다(worktree에 파일을 두지 않는다 — 4절과 같은 이유).
+
+```
+git ls-remote --heads origin <접두사/이름>
+orca worktree create --name <이름> --branch <접두사/이름> --base-branch origin/master \
+  --no-parent --agent <id> --prompt "<brief: 4절 스펙 항목>"
+```
+
+브리프에는 4절 스펙 항목을 넣되 **시작 확인 단계는 뺀다**(답할 팀장이 없다). 진행 상황 확인이 필요하면 사용자에게 직접 묻게 한다.
+
+그 뒤 진행과 머지 후 정리(8절)는 그 세션을 쓰는 사용자의 몫이다. 결과는 돌아오지 않으므로 팀장이 기다리지 않는다.
+
+## 부록. 첫 사용 때 확인
+
+| # | 확인할 것 | 언제 |
+|---|---|---|
+| U1 | 원래 팀장이 **한도로 멈춘** 채 Run에 묶여 있을 때 다른 세션의 `run-use`가 받아들여지는지(7절 인계 시험은 원래 팀장이 살아 있는 조건이라 재현하지 못한다) | 첫 실제 codex 대행 |
+| U2 | codex **팀원**의 `ask`(시작 확인)가 허용 규칙 아래에서 승인 없이 되는지(`worker_done`은 7절 시험으로 확인) | 첫 실제 codex 팀원 |
+| U3 | `rateLimits`의 갱신 주기(`updatedAt`) | 다음 팀장 운영 |
+| U4 | 살아 있는 프로세스 없이 낡은 `broker.json`만 있을 때 자동 삭제가 되는지 | 다음 worktree 작업 |
+| U5 | playwright MCP 출력 위치를 worktree 밖으로 바꿀 수 있는지(`.playwright-mcp/` 유지 사유 제거) | 다음 실기 검증 |
+| U6 | ~~`worker-start --agent codex --model gpt-6.1-sol`이 받아들여지는지~~ — 2026-12-01 확인(7절 codex 팀원 시험) | — |
