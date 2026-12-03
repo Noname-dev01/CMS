@@ -41,9 +41,11 @@ public final class LockWaitObserver {
 
     /**
      * 시험용 훅: <b>첫 조회가 대기를 찾지 못한 직후</b> 한 번 호출된다. 헬퍼 자신의 시험({@code LockWaitObserverTest})이 "대기자가 첫 폴링 뒤에 생기는"
-     * 순서를 시간 지연 없이 결정적으로 만들기 위한 것이다(시간 지연은 관측 스레드가 늦으면 그 순서가 안 나온다).
+     * 순서를 시간 지연 없이 결정적으로 만들기 위한 것이다(시간 지연은 관측 스레드가 늦으면 그 순서가 안 나온다). 대기자를 이 훅에서 출발시키면 관측 연결
+     * 생성·첫 조회 전 대기가 끝난 뒤에 대기가 시작되므로, "대기 시작 → 관측" 지연이 폴링 1회분으로 묶인다 — 대기 시간 예산이 빠듯한 시험이 이 용도로 쓴다
+     * ({@code InquiryNotificationIntegrationTest.lockWaits_areBoundedByStatementTimeout}, 이슈 #327). 훅은 관측 스레드에서 돌므로 막지 않는 일만 한다.
      */
-    LockWaitObserver(String jdbcUrl, String rootPassword, Runnable afterFirstEmptyPoll) {
+    public LockWaitObserver(String jdbcUrl, String rootPassword, Runnable afterFirstEmptyPoll) {
         this.jdbcUrl = jdbcUrl;
         this.rootPassword = rootPassword;
         this.afterFirstEmptyPoll = afterFirstEmptyPoll;
