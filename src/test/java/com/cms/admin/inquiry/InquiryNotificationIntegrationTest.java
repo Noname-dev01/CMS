@@ -7,6 +7,7 @@ import com.cms.admin.member.domain.Role;
 import com.cms.admin.member.repository.MemberRepository;
 import com.cms.admin.permission.PermissionCache;
 import com.cms.support.CmsTestApplication;
+import com.cms.support.LockWaitObserver;
 import com.cms.support.MariaDbContainerSupport;
 import com.cms.support.TestMembers;
 import org.junit.jupiter.api.AfterEach;
@@ -20,10 +21,18 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -115,49 +124,86 @@ class InquiryNotificationIntegrationTest extends MariaDbContainerSupport {
     }
 
     @Test
-    @DisplayName("대기 상한 (R3-1·R5-1·R6-1): 수신자 회원 행을 서로 다른 트랜잭션이 순차 해제(각 대기 약 0.8초 < 락 대기 1초, 누적 4초 > 문장 상한 3초)해도 문장 전체 상한에서 끊기고(DB의 max_statement_time 초과 카운터로 확인) 알림은 하나도 남지 않으며 예외는 삼켜진다")
+    @DisplayName("대기 상한 (R3-1·R5-1·R6-1): 수신자 회원 행을 서로 다른 트랜잭션이 순차 해제(각 대기 1초 미만, 누적 4초 이상 > 문장 상한 3초)해도 문장 전체 상한에서 끊기고(DB의 max_statement_time 초과 카운터로 확인) 알림은 하나도 남지 않으며 예외는 삼켜진다")
     void lockWaits_areBoundedByStatementTimeout() throws Exception {
         List<Member> admins = new ArrayList<>();
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 8; i++) {
             admins.add(member("pn-lock" + i, Role.ROLE_ADMIN));
         }
         CountDownLatch locksHeld = new CountDownLatch(admins.size());
         CountDownLatch start = new CountDownLatch(1);
+        AtomicLong firstHolderConnection = new AtomicLong();
+        AtomicReference<Future<Long>> call = new AtomicReference<>();
         List<Thread> holders = new ArrayList<>();
-        for (int i = 0; i < admins.size(); i++) {
-            long memberId = admins.get(i).getId();
-            long holdMillis = 800L * (i + 1);
-            Thread holder = new Thread(() -> {
-                try (Connection connection = DriverManager.getConnection(MARIA_DB.getJdbcUrl(), MARIA_DB.getUsername(), MARIA_DB.getPassword())) {
-                    connection.setAutoCommit(false);
-                    try (PreparedStatement lock = connection.prepareStatement("SELECT id FROM member WHERE id = ? FOR UPDATE")) {
-                        lock.setLong(1, memberId);
-                        lock.executeQuery();
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        long timeoutsBefore;
+        long elapsedMillis;
+        try {
+            for (int i = 0; i < admins.size(); i++) {
+                long memberId = admins.get(i).getId();
+                // 해제 시각은 "알림 문장이 첫 잠금에서 기다리는 것을 관측한 뒤" 기준 0·0.8·…·5.6초. 첫 대기 = 관측 지연(폴링 1회),
+                // 이후 대기는 약 0.8초라 개별 락 대기 상한(1초)에 걸리지 않는다. 마지막 해제는 문장 시작 + 3초보다 2.6초 이상 늦다 — 상한 중단이
+                // 락 대기 중에 약 1초 늦게(문장 시작 + 4.0~4.05초) 닿는 실행이 있어(실측 32회 중 4회, 이슈 #327), 해제가 문장 시작 + 4초 근처면
+                // 중단보다 먼저 끝나 문장이 정상 완료된다(카운터 0). 원인 메커니즘(MariaDB 내부)은 확인하지 않았다.
+                long holdMillis = 800L * i;
+                boolean first = i == 0;
+                Thread holder = new Thread(() -> {
+                    try (Connection connection = DriverManager.getConnection(MARIA_DB.getJdbcUrl(), MARIA_DB.getUsername(), MARIA_DB.getPassword())) {
+                        connection.setAutoCommit(false);
+                        if (first) {
+                            try (PreparedStatement id = connection.prepareStatement("SELECT CONNECTION_ID()"); ResultSet rs = id.executeQuery()) {
+                                rs.next();
+                                firstHolderConnection.set(rs.getLong(1));
+                            }
+                        }
+                        try (PreparedStatement lock = connection.prepareStatement("SELECT id FROM member WHERE id = ? FOR UPDATE")) {
+                            lock.setLong(1, memberId);
+                            lock.executeQuery();
+                        }
+                        locksHeld.countDown();
+                        start.await();
+                        Thread.sleep(holdMillis);       // 관측 시점 기준으로 순차 해제
+                        connection.commit();
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
                     }
-                    locksHeld.countDown();
-                    start.await();
-                    Thread.sleep(holdMillis);       // 호출 시작 기준으로 순차 해제
-                    connection.commit();
-                } catch (Exception e) {
-                    throw new IllegalStateException(e);
-                }
-            });
-            holder.start();
-            holders.add(holder);
-        }
-        assertThat(locksHeld.await(20, TimeUnit.SECONDS)).isTrue();
+                });
+                holder.start();
+                holders.add(holder);
+            }
+            assertThat(locksHeld.await(20, TimeUnit.SECONDS)).isTrue();
 
-        long timeoutsBefore = statementTimeouts();
-        start.countDown();
-        long begin = System.nanoTime();
-        notifier.notifyReceived();                  // 예외가 새면 시험이 실패한다
-        long elapsedMillis = (System.nanoTime() - begin) / 1_000_000;
-        for (Thread holder : holders) {
-            holder.join(10_000);
+            timeoutsBefore = statementTimeouts();
+            // 해제 시계는 INSERT가 첫 잠금에서 실제로 기다리는 것을 관측한 뒤에 연다(이슈 #327). 예전처럼 호출 직전에 시계를 열면, 부하로 커넥션 획득·앞선
+            // SELECT가 1초 넘게 늦어질 때 남은 대기 합이 3초에 못 미쳐 문장이 상한 전에 정상 완료됐다(INSERT 시작을 1.2초 늦춘 재현: 카운터 0, 시작부터
+            // 4.0초 — 전체 시험 실패와 같은 모양). 알림 호출은 관측 연결이 첫 조회를 마친 뒤(훅)에 시작한다 — 관측 연결 생성·첫 조회 전 대기가 첫 잠금의
+            // 대기 예산(1초)을 먹지 않게, 관측 지연을 폴링 1회분으로 묶는다.
+            Callable<Long> notify = () -> {
+                long begin = System.nanoTime();
+                notifier.notifyReceived();              // 예외가 새면 get()에서 시험이 실패한다
+                return (System.nanoTime() - begin) / 1_000_000;
+            };
+            try {
+                // 수신자 INSERT의 FK 검사는 id 오름차순이라 첫 대기는 첫 holder의 잠금이다 — 이 전제가 깨지면 여기서 관측 실패로 드러난다
+                new LockWaitObserver(MARIA_DB.getJdbcUrl(), MARIA_DB.getPassword(), () -> call.set(caller.submit(notify)))
+                        .awaitWaiterFor(firstHolderConnection.get(), Duration.ofSeconds(20));
+            } finally {
+                start.countDown();
+            }
+            assertThat(call.get()).as("알림 호출은 관측의 첫 빈 조회 뒤에 시작됐다").isNotNull();
+            elapsedMillis = call.get().get(20, TimeUnit.SECONDS);
+        } finally {
+            // 준비·관측·호출 어디서 실패해도 holder가 잠금을 쥔 채 남지 않게 연다
+            start.countDown();
+            caller.shutdownNow();
+            caller.awaitTermination(10, TimeUnit.SECONDS);
+            for (Thread holder : holders) {
+                holder.join(10_000);
+            }
         }
 
         // 직접 증거: DB가 이 문장을 max_statement_time 초과로 끊었다. 개별 락 대기 초과(1205)·정상 완료는 이 카운터를 올리지 않는다.
-        // 경과 시간은 부하에 따라 흔들려(전체 시험에서 상한 3초로 끊겨도 4초 이상, 이슈 #287) 3초와 4초를 구분하는 근거로 쓰지 않는다.
+        // 경과 시간은 부하에 따라 흔들려(전체 시험에서 상한 3초로 끊겨도 4초 이상, 이슈 #287) 판정 근거로 쓰지 않는다.
         assertThat(statementTimeouts() - timeoutsBefore).as("문장 전체 상한(max_statement_time)에서 끊긴 문장 수").isEqualTo(1L);
         assertThat(elapsedMillis).as("기본 락 대기(50초)로 되돌아가는 큰 회귀만 막는 넉넉한 상한").isLessThan(10_000L);
         for (Member admin : admins) {
