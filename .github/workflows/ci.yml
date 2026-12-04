@@ -209,7 +209,7 @@ jobs:
           TRIVY_INCLUDE_DEV_DEPS: 'true'
         with:
           scan-type: fs
-          scan-ref: .ci-verify/package-lock.json
+          scan-ref: frontend/package-lock.json
           scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true

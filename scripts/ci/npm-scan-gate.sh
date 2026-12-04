@@ -19,6 +19,9 @@ set -uo pipefail
 # 바꾸면 ci.yml 'Report npm scan result' 문구와 docs/deployment.md "CI 배포 게이트"도 함께 고친다.
 BLOCKING_FILES=(
   frontend/package-lock.json
+  .trivyignore.yaml
+  .github/workflows/ci.yml
+  scripts/ci/npm-scan-gate.sh
 )
 
 event="${1:-}"
