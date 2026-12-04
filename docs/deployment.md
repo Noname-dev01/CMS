@@ -324,12 +324,13 @@ MSYS_NO_PATHCONV=1 docker run --rm -v cms_notice_attachments_prod:/target alpine
 
 ## CI 배포 게이트 (감사 M-06, adversarial-review/plan/PLAN-ci-prod-gates.md)
 
-`.github/workflows/ci.yml`의 `prod-smoke` job이 `test` job과 병렬로 다음을 자동 검증한다. 머지 차단은 저장소 브랜치 보호에 `prod-smoke`를 **필수 체크로 등록**해야 성립하며, 2026-09-29에 등록됐다(`["test","prod-smoke"]`, `docs/branching.md`).
+`.github/workflows/ci.yml`의 `prod-smoke` job이 `test` job과 병렬로 다음을 자동 검증한다(npm lock 스캔은 차단 범위가 다르다 — 아래 목록). 머지 차단은 저장소 브랜치 보호에 `prod-smoke`를 **필수 체크로 등록**해야 성립하며, 2026-09-29에 등록됐다(`["test","prod-smoke"]`, `docs/branching.md`).
 
 - **이미지 참조 검사**(`scripts/ci/check-image-refs.sh`): `mariadb`·`eclipse-temurin` 참조가 전부 digest로 고정돼 있고 mariadb 참조의 sha256이 모두 같은지 확인.
 - **스모크**(`scripts/ci/prod-smoke.sh`): 실제 `prod-up.sh`로 이미지 빌드·기동 → health 200 → `/admin/login` 200 → Actuator 대표 3경로(`env`·`beans`·`metrics`)가 무인증 302→`/admin/login` → 부트스트랩 ADMIN 비밀번호 로그인이 2단계 강제 등록 화면으로 가고 그 상태의 `/admin`·`/actuator/env`가 등록 화면 302·`/admin/api/members/me` 401 → 등록 화면의 설정 키로 TOTP 코드를 계산해(bash·openssl·coreutils, RFC 6238 시험 벡터로 자기 점검) 등록 → 다시 로그인·코드 → 완전 권한 ADMIN으로 Actuator 3경로 403 → `/swagger-ui.html`·`/v3/api-docs` 404(2026-11-19 이슈 #256 — ADMIN 2단계 필수화로 추가). 증명 범위는 이 열거 항목뿐이며 `/actuator/**` 전체가 아니다.
 - **백업·복구 왕복**(`scripts/ci/prod-backup-restore-roundtrip.sh`): quiesced 백업 → DB 행·볼륨 파일 변경(복구 직전 변경 반영 단언) → 잘못된 DB 이름 입력이 "입력 불일치" 사유로 거절되고 상태 불변 → 실제 복구 → DB 행·sha256·소유권 `10001:10001` 복원, 백업 이후 추가분 소멸. `recovery-drill.md`의 수동 drill(앱 레벨 첨부 조회)을 대체하지 않는다.
-- **이미지 스캔**(Trivy, 빌드된 `cms-prod-app`): 수정판 있는 HIGH/CRITICAL이면 실패. OS 레이어와 fat jar 내부 라이브러리를 모두 본다. 예외는 `.trivyignore.yaml`의 `statement`·`expired_at`·`paths`로만 두며 만료되면 다시 실패한다.
+- **이미지 스캔**(Trivy, 빌드된 `cms-prod-app`): 수정판 있는 HIGH/CRITICAL이면 실패. OS 레이어와 fat jar 내부 라이브러리를 모두 본다. 예외는 `.trivyignore.yaml`의 `statement`·`expired_at`·`paths`로만 두며 만료되면 다시 실패한다. **모든 PR을 차단한다.**
+- **npm lock 스캔**(Trivy `fs`, `frontend/package-lock.json`, 2026-12-04 이슈 #299 — `adversarial-review/plan/PLAN-npm-dependency-scan.md`): 수정판 있는 HIGH/CRITICAL이면 실패. dev 의존성(vite·rolldown·esbuild·vitest 등 빌드 도구)까지 본다(`TRIVY_INCLUDE_DEV_DEPS`). 이미지 스캔과 달리 **차단 대상 파일**(`frontend/package-lock.json`·`.trivyignore.yaml`·`.github/workflows/ci.yml`·`scripts/ci/npm-scan-gate.sh`)을 바꾼 변경만 머지를 막고, 그 밖의 변경에서는 돌되 실패를 PR 경고 주석·요약으로만 남긴다 — 무관한 PR이 새로 공개된 취약점 때문에 막히지 않게 하려는 것이고, 이미 들어온 의존성의 새 취약점은 Dependabot 경고가 알린다(`docs/dependabot.md`). 판정은 `scripts/ci/npm-scan-gate.sh`가 병합 커밋과 첫 부모의 `git diff --no-renames`로 하며, 판정이 불확실하면 차단한다. 앞 단계(스모크·이미지 스캔)가 실패해도 돈다.
 
 **로컬 재현**: 스크립트는 고정 이름의 `cms-*-prod` 컨테이너·`cms_*_prod` 볼륨·`.env.prod`를 만들고 지운다. 폐기 가능한 Docker 환경에서만 실행하며 `CMS_CI_DISPOSABLE_DOCKER=1 bash scripts/ci/prod-smoke.sh`로 시작한다. 기존 `.env.prod`·prod 컨테이너·볼륨이 있거나 127.0.0.1:8080이 사용 중이면 아무 변경 없이 중단한다(dev 스택이 8080을 쓰고 있으면 먼저 정지해야 한다).
 
@@ -340,6 +341,8 @@ MSYS_NO_PATHCONV=1 docker run --rm -v cms_notice_attachments_prod:/target alpine
 ### 스캔 실패 시 절차
 
 새 CVE가 공개돼 `prod-smoke`가 빨개지면 (1) 수정 버전으로 상향, (2) 불가하면 `.trivyignore.yaml`에 CVE ID·`paths`·사유·책임자·`expired_at`을 적어 예외 처리한다. 예외 없이 우회하려면 필수 체크 설정을 임시 해제하는 방법뿐이며, 그 사실을 PR에 기록한다. Spring Boot BOM이 관리하는 라이브러리는 `build.gradle`의 `ext['tomcat.version']`·`ext['jackson-bom.version']`(Jackson 3)·`ext['jackson-2-bom.version']`(Jackson 2, SpringDoc 경유) 오버라이드로 올리며(Boot가 이 버전 이상을 관리하게 되면 제거), 현재 값과 사유는 해당 파일 주석에 있다. 베이스 이미지의 OS 패키지에 수정판이 있는데 공식 이미지가 아직 재빌드되지 않았으면 `Dockerfile` 런타임 단계에서 그 패키지만 상향할 수 있다. 이 단계는 digest로 고정되지 않으므로 Dependabot digest PR을 받을 때 `docker run --rm --entrypoint sh <image>@sha256:<digest> -c "dpkg-query -W <패키지>"`로 공식 이미지의 버전을 확인해 지운다. 지운 뒤 베이스 digest를 옛 값으로 되돌릴 때는 제거 커밋부터 되돌리거나 상향 단계를 함께 복원하고 이미지의 패키지 버전을 다시 확인한다(사례: CVE-2026-109518 `apt`·`libapt-pkg6.0t64` — 2026-11-05 #204에서 넣고 2026-11-17 #248에서 지웠다).
+
+**npm lock 스캔이 실패하면**: 먼저 실패 원인이 취약점인지 실행 오류(Trivy 설치·DB 다운로드·대상 경로)인지 로그로 구분한다 — 실행 오류는 외부 원인이면 재실행한다. 취약점이면 (1) 그 패키지만 수정판으로 올린다. 알려진 취약점 수정이라 14일 규칙(`--before`)의 예외이며, 커밋 본문에 사유와 권고 ID를 남긴다(`frontend/.npmrc` 주석). 직접 의존성이면 `package.json`의 정확한 버전을, 전이 의존성이면 부모를 올리거나 lock을 갱신한다 — 이때 무관한 패키지까지 14일 미만 버전으로 바뀌지 않았는지 lock diff로 확인한다(`docs/dependabot.md` "갱신 PR 처리 원칙" 5). (2) 불가하면 `.trivyignore.yaml`에 예외를 둔다. 특정 패키지·버전은 `purls: "pkg:npm/<이름>@<버전>"`를 쓴다. `paths: "package-lock.json"`은 lock 안의 같은 ID 전부에 적용돼 넓다(스캔 대상이 파일이라 `frontend/package-lock.json`으로는 맞지 않는다). 차단 대상 파일을 바꾸지 않은 PR에서는 이 실패가 머지를 막지 않으므로, 경고 주석을 본 사람이 위 절차를 별도 PR로 처리한다.
 
 
 ## 쪽지 서버 로그 비유출의 JDBC·세션 설정 전제 (쪽지, adversarial-review/plan/PLAN-admin-message.md R4-1·R5-1)

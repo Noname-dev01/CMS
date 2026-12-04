@@ -93,6 +93,7 @@
 | 81 | ✅ **완료 (2026-11-26 · #333 `898235b`)** [PLAN-member-profile-image-service.md](PLAN-member-profile-image-service.md) — SOLID 검토 2번: `AdminMemberService`의 프로필 이미지 업로드·프리셋·초기화·다운로드를 `MemberProfileImageService`로 분리(동작 보존 — 잠금·파일 정리 시점 그대로), 응답 변환을 `AdminMemberResponse.from`으로, 실제 트랜잭션 통합 시험 추가 | refactor | — | 승인 완료 (2026-11-26) |
 | 82 | ✅ **완료 (2026-11-30 · #334 `6a74802`)** [PLAN-image-usage-provider.md](PLAN-image-usage-provider.md) — SOLID 검토 3번: 미디어 라이브러리 사용처 표시를 종류별 공급자 `ImageUsageProvider`(배너·팝업·게시글 구현은 각 도메인, 누락·중복이면 기동 실패)로 분리해 `media → banner·popup·board` 의존 제거, 출처·소유자 종류를 enum `ImageScope`·`ImageOwnerType`으로 통합(DB 값·JPQL 리터럴 그대로, 옛 `NOTICE` 출처 처리 제거) — 동작 보존, 권한별 라벨 특성 시험·변이 실험 | refactor | — | 승인 완료 (2026-11-26) |
 | 83 | ✅ **완료 (2026-12-01 · #335 `049173a`)** [PLAN-orchestration-rules.md](PLAN-orchestration-rules.md) — 병행 작업·Orca 오케스트레이션 규칙 재구성: `docs/development-workflow.md` "병행 작업" 절을 지우고 새 문서 `docs/parallel-work.md`(Orca 1.4.284 가이드를 원본으로 CMS 규칙·예외만 — 팀장·팀원 기본, 사용량 90% codex 제안, 같은 Task 재시도·시작 확인 `ask`, codex 대행(`run-use` 인계 시험 통과·허용 규칙), 머지 후 정리 전 점검·정확 diff 비교, 요청 시 hand-off), 옛 교훈 24개 대조 | docs | — | 승인 완료 (2026-12-01) |
+| 84 | 🚧 **진행 중** [PLAN-npm-dependency-scan.md](PLAN-npm-dependency-scan.md) — npm 의존성 취약점 감시(이슈 #299): Dependabot `npm`(`/frontend`, cooldown 14일·버전 업데이트 메이저 무시·마이너·패치 묶음), CI `prod-smoke`에 Trivy `fs` npm lock 스캔(dev 의존성 포함, lock 등 차단 대상 파일을 바꾼 변경만 차단·나머지는 경고), 머지 뒤 Dependabot 경고·보안 업데이트 켜기 | security/ci | React 1단계(#307) | 승인 완료 (2026-12-04, CI 차단 게이트·저장소 보안 설정 — 설정은 머지 뒤 재확인) |
 
 ## 공통 규칙 (모든 계획에 적용)
 
