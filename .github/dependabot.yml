@@ -1,4 +1,4 @@
-# Dependabot — 이미지 digest·GitHub Actions·Gradle 의존성 갱신 PR 자동 생성 (M-06).
+# Dependabot — 이미지 digest·GitHub Actions·Gradle·npm 의존성 갱신 PR 자동 생성 (M-06, npm은 #299).
 # 계획: adversarial-review/plan/PLAN-ci-prod-gates.md 쟁점 3·4, 운영 방식: docs/dependabot.md
 #
 # digest 고정(image:tag@sha256:...)은 재현성을 주는 대신 자동 보안 패치를 멈추므로,
@@ -16,6 +16,15 @@
 #   gradle의 메이저 무시에는 Gradle wrapper(8→9)도 포함되므로 그 상향은 사람이 직접 시작한다.
 # - github-actions는 액션 버전이 메이저 태그(v4→v7)라 메이저를 무시하면 갱신이 전부 막힌다 —
 #   무시하지 않고, 대신 한 PR로 묶는다.
+#
+# npm(/frontend, 이슈 #299 — 계획: adversarial-review/plan/PLAN-npm-dependency-scan.md 결정 4):
+# - npm 버전 규칙(frontend/.npmrc 주석: 배포 후 14일 지난 버전만, 알려진 취약점 수정은 예외)에 맞춰
+#   cooldown 14일을 둔다. cooldown은 버전 업데이트에만 적용되고 보안 업데이트에는 적용되지 않는다(의도한 예외).
+# - 메이저 무시도 버전 업데이트에만 적용된다 — 수정판이 다음 메이저에만 있는 보안 PR은 올라올 수 있다.
+# - react·react-dom처럼 함께 올라야 하는 패키지가 있어 마이너·패치를 한 PR로 묶는다.
+# - Dependabot은 lock을 다시 만들 때 --before를 쓰지 않아 전이 의존성은 14일 미만일 수 있다 —
+#   머지 전 배포일 확인 절차는 docs/dependabot.md.
+# - 이 파일을 바꾸면 머지 전에 SchemaStore 스키마로 검증한다(docs/dependabot.md).
 version: 2
 updates:
   - package-ecosystem: "docker"
@@ -48,3 +57,19 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 14
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      npm:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
