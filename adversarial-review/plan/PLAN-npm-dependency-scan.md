@@ -1,6 +1,6 @@
 # PLAN — npm 의존성 취약점 감시: Dependabot npm + package-lock Trivy 스캔 (이슈 #299)
 
-> 상태: v7 (v6 적대적 리뷰 6라운드 ship·사용자 승인 2026-12-04 → 구현 중 CI 검증으로 차단 구현 방식 수정) · 구현·검증 중(PR #340) · 브랜치 `security/npm-dependency-scan`(기준 `origin/master` 297443f) · 출처: `PLAN-react-admin-faq.md` 결정 4·9
+> 상태: v7 (v6 적대적 리뷰 6라운드 ship·사용자 승인 2026-12-04 → 구현 중 CI 검증으로 차단 구현 방식 수정) · 구현·CI 검증 완료(§9), PR #340 머지 대기 · 머지 뒤 저장소 설정 켜기 남음 · 브랜치 `security/npm-dependency-scan`(기준 `origin/master` 297443f) · 출처: `PLAN-react-admin-faq.md` 결정 4·9
 > 위험 변경: 보안 설정(CI 차단 게이트), 의존성 관리. 스키마·인가 정책·애플리케이션 코드 변경 없음.
 
 ## 개정 이력
@@ -224,6 +224,31 @@ TDD 제외 대상(설정·문서)이라 실측과 CI 로그로 고정한다.
 - Gradle 의존성 그래프 제출(dependency submission) — gradle 보안 업데이트를 받으려면 필요(R14).
 - Node 버전(`build.gradle`의 `node { version }`)은 Dependabot이 추적하지 않는다. 사람이 올린다.
 
-## 9. 구현·검증 결과
+## 9. 구현·검증 결과 (2026-12-04, PR #340)
 
-(구현 후 작성)
+### 구현 파일
+- `.github/workflows/ci.yml`(prod-smoke checkout `fetch-depth: 2`, 판정·스캔·보고·차단 4단계), `scripts/ci/npm-scan-gate.sh`(신규), `.trivyignore.yaml`(공용 주석), `.github/dependabot.yml`(npm), `docs/dependabot.md`·`docs/deployment.md`·루트 `CLAUDE.md`, 이 계획서·인덱스.
+- 구현 중 설계 조정 1건: 결정 7의 비차단 구현을 composite 단계의 `continue-on-error` 표현식에서 `continue-on-error: true` + `Enforce npm scan gate` 단계로 바꿨다(v7, R23 — PR CI ②a에서 발견, runner 소스로 원인 확인).
+
+### 로컬 검증
+| 성공 기준 | 결과 |
+|---|---|
+| 1 실제 lock 검사 | Trivy 0.70.0, CI와 같은 옵션·예외 파일: 대상 `package-lock.json`(npm), 패키지 92개, 취약점 0건, exit 0 |
+| 6 판정 스크립트 | 임시 git 저장소(Git 2.45.1) 17건 통과 — 문서만 false, lock 수정·삭제·이름 변경 true, `.trivyignore.yaml`·`ci.yml`·스크립트 true, `package.json`만 false, 부분 일치 false, 여러 커밋 true, lock 수정 후 되돌림 false, PR인데 병합 커밋 아님 true, push 문서만 false, 부모 없음 true, **부모 검사 통과 후 diff만 실패**(git 래퍼) true + 로그 경로 확인, `GITHUB_OUTPUT` 없음 → 종료 코드 1. `--no-renames`를 뺀 변이 사본은 이름 변경만 실패(시험의 판별력) |
+| 7 예외 동작 | R10 ③·R12 실측대로 |
+| 8 스키마 검증 | scratchpad 임시 가상환경(jsonschema 4.26.0·PyYAML 6.0.4), SchemaStore `dependabot-2.0.json`(Last-Modified 2026-12-02) — 실제 파일 통과, 오타 사본 `cooldown.default-day`·`groups.npm.update-type` 거부. `ci.yml`·`.trivyignore.yaml` YAML 파싱 정상 |
+
+### PR CI 검증 (PR #340)
+| 단계 | 커밋 | run | 결과 |
+|---|---|---|---|
+| 성공 기준 2 최종 설정 | `2383753`(병합) | 47290040721 | 3 job 성공. 판정 로그: HEAD 부모 2개, 첫 부모 `0f996d2` = base, `blocking=true`(ci.yml). 스캔 env `TRIVY_INCLUDE_DEV_DEPS: true`, `trivy fs frontend/package-lock.json` 성공 |
+| ① 차단(v6 구조) | `35fd479` | 47290733081 | 스모크·이미지 스캔 성공, npm 스캔이 lodash 4.17.15 HIGH 4건(CVE-2020-8203·CVE-2021-23337·CVE-2026-4800 등)으로 실패 → prod-smoke 실패. dev 의존성이라 env 전달 확인(F1) |
+| ②a 비차단(v6 구조) | `675165c` | 47291626338 | 판정 `blocking=false`, 보고 단계 실행됐으나 스캔 conclusion `failure`로 **job 실패 — 결함 발견(R23)** |
+| ②a 비차단(v7 구조) | `b75a691` | 47292954695 | 1차: Maven Central 응답 오류로 이미지 빌드 실패(외부 원인) — 이때도 판정·스캔·보고는 돌았다. 재실행(2차): **prod-smoke 성공**, 스캔 conclusion `success`(outcome failure), 보고 실행·경고 주석, Enforce skipped |
+| ① 차단(v7 구조) | `9fd18a9` | 47294502324 | 판정 `blocking=true`, lodash HIGH 4건, 보고 skipped, **Enforce 실패 → prod-smoke 실패**(오류 주석) |
+| ②b 실행 오류 + 앞 단계 실패 | `04d4ba2` | 47295384417 | 강제 실패 단계 뒤 스모크·이미지 스캔 skipped, 판정 `blocking=false`·스캔·보고는 실행. 스캔은 Trivy `FATAL ... lstat`(대상 없음)로 실패, 중립 문구 경고, Enforce skipped, job 실패는 강제 단계 때문 |
+| 5 되돌림 | `181d6c0` | (아래 최종 CI) | 설정이 수정 커밋 `700734d`와 동일, `frontend/`는 master와 동일, `.ci-verify` 없음 |
+
+### 남은 확인(머지 뒤)
+- 결정 1: Dependabot 경고·보안 업데이트 켜기(팀장이 사용자에게 따로 확인), 의존성 그래프 상태(R22) 확인.
+- 성공 기준 9: Insights → Dependency graph → Dependabot의 `/frontend` 행, 첫 npm PR에서 `package.json` 정확한 버전 유지 여부.
