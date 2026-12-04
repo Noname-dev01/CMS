@@ -184,8 +184,12 @@ jobs:
       # 계획: adversarial-review/plan/PLAN-npm-dependency-scan.md 결정 2·3·7.
       # 차단 대상 파일(lock·.trivyignore.yaml·이 워크플로·판정 스크립트)을 바꾼 변경만 실패를 머지 차단으로
       # 본다. 그 밖의 변경은 돌되 보고만 한다(새 취약점은 Dependabot 경고로 받는다, docs/dependabot.md).
-      # 판정이 불확실하면 차단한다 — 비차단은 판정 단계 성공 + 출력이 정확히 'false'일 때뿐이다.
+      # 판정이 불확실하면 차단한다 — 비차단은 판정 출력이 정확히 'false'일 때뿐이다(판정 단계가 실패하면 그 자체로 job 실패).
       # 앞 단계가 실패해도 돌도록 !cancelled()를 쓴다(맨 !는 YAML 태그라 ${{ }}로 감싼다).
+      # 차단 여부는 스캔 단계의 continue-on-error가 아니라 뒤의 'Enforce npm scan gate'가 정한다 — composite
+      # 액션(uses) 단계의 continue-on-error는 단계 실행 뒤 액션 내부 steps 문맥으로 평가돼 steps.npm-scan-gate를
+      # 보지 못한다(actions/runner CompositeActionHandler가 그 단계의 steps 문맥을 액션 내부 범위로 바꾼다,
+      # PR #340 CI 실측). 그래서 스캔은 continue-on-error: true로 두고 결과는 outcome으로만 읽는다.
       - name: Decide npm scan gate
         id: npm-scan-gate
         if: ${{ !cancelled() }}
@@ -198,7 +202,7 @@ jobs:
       - name: Scan frontend npm lock (Trivy)
         id: npm-scan
         if: ${{ !cancelled() }}
-        continue-on-error: ${{ steps.npm-scan-gate.outcome == 'success' && steps.npm-scan-gate.outputs.blocking == 'false' }}
+        continue-on-error: true
         timeout-minutes: 5
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
@@ -221,3 +225,10 @@ jobs:
           echo "::warning title=npm lock 스캔::${message}"
           echo "### npm lock 스캔" >> "$GITHUB_STEP_SUMMARY"
           echo "${message}" >> "$GITHUB_STEP_SUMMARY"
+
+      # 차단: 스캔이 성공하지 않았고 판정이 정확히 'false'가 아니면(차단 대상 변경·판정 불가·출력 누락) job을 실패시킨다.
+      - name: Enforce npm scan gate
+        if: ${{ !cancelled() && steps.npm-scan.outcome != 'success' && steps.npm-scan-gate.outputs.blocking != 'false' }}
+        run: |
+          echo "::error title=npm lock 스캔::npm lock 스캔 실패(취약점 검출 또는 실행 오류) — 차단 대상 파일을 바꾼 변경이거나 판정이 불확실해 머지를 막는다. 'Scan frontend npm lock (Trivy)' 로그를 확인한다."
+          exit 1

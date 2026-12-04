@@ -1,6 +1,6 @@
 # PLAN — npm 의존성 취약점 감시: Dependabot npm + package-lock Trivy 스캔 (이슈 #299)
 
-> 상태: v6 (v3는 적대적 리뷰 3라운드 ship. 승인 단계의 사용자 수정 요청 3건 반영 → 4라운드 4건·5라운드 2건 반영 → 사용자 요청 6라운드 ship, 2026-12-04) · 구현 승인 대기 · 브랜치 `security/npm-dependency-scan`(기준 `origin/master` 297443f) · 출처: `PLAN-react-admin-faq.md` 결정 4·9
+> 상태: v7 (v6 적대적 리뷰 6라운드 ship·사용자 승인 2026-12-04 → 구현 중 CI 검증으로 차단 구현 방식 수정) · 구현·검증 중(PR #340) · 브랜치 `security/npm-dependency-scan`(기준 `origin/master` 297443f) · 출처: `PLAN-react-admin-faq.md` 결정 4·9
 > 위험 변경: 보안 설정(CI 차단 게이트), 의존성 관리. 스키마·인가 정책·애플리케이션 코드 변경 없음.
 
 ## 개정 이력
@@ -31,6 +31,7 @@
 - v6 변경(리뷰 5라운드, 2건 모두 수용 — 검증 절차만 수정, 설계 변경 없음):
   - #1: 이 PR은 `.trivyignore.yaml`도 바꾸므로 ② 동안 임시 목록을 `frontend/package-lock.json` 하나로 좁히고, 스캔 전에 `blocking=false`를 로그로 먼저 확인한다.
   - #2: "diff만 실패" 시험은 `git` 래퍼로 `diff` 호출에만 실패를 주입한다(잘못된 `GIT_DIR`는 부모 검사에서 먼저 실패).
+- v7 변경(구현 중 PR CI 검증으로 발견, 2026-12-04): 검증 커밋 ②a에서 비차단이어야 할 실패가 job을 실패시켰다. 원인은 composite 액션 단계의 `continue-on-error`가 액션 내부 `steps` 문맥으로 평가되는 runner 동작(R23). 스캔 단계는 `continue-on-error: true`로 고정하고, 바깥 문맥의 `Enforce npm scan gate` 단계가 차단을 맡는다(결정 7). 차단·보고 의미는 같다. 검증 커밋 ①·②a·②b를 이 구조로 다시 돌린다.
 
 ## 1. Context
 
@@ -69,6 +70,7 @@ React 관리자 아일랜드(`frontend/`)를 들이면서 npm 의존성이 생�
 | R20 | Trivy 0.70.0 `--db-repository` 기본값 `[mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2]`("in order of priority"), `--java-db-repository`도 같은 두 곳 | `trivy fs --help`(aquasec/trivy:0.70.0) 실측 |
 | R21 | SchemaStore `dependabot-2.0.json`(draft-07, `$id` `https://json.schemastore.org/dependabot-2.0.json`)에 `cooldown`이 있고 `/definitions/update`·`update/properties/cooldown`·`groups/additionalProperties`·`ignore/items` 등이 `additionalProperties: false` | 2026-12-04 내려받아 구조 확인(scratchpad) |
 | R22 | 이 저장소는 PUBLIC이다. 의존성 그래프 SBOM API(`GET /repos/.../dependency-graph/sbom`)가 404를 돌려준다 — 의존성 그래프가 꺼져 있을 수 있다(경고의 전제) → 결정 1 실행 때 함께 확인 | `gh repo view`, `gh api` |
+| R23 | composite 액션(`uses:`) 단계의 `continue-on-error` 표현식은 단계 실행 **뒤** 그 단계의 `ExecutionContext.ExpressionValues`로 평가되는데(`StepsRunner.cs` → `ExecutionContext.ApplyContinueOnError`), composite 핸들러가 실행 중에 그 값의 `steps`를 액션 내부 범위로 바꾼다(`Handlers/CompositeActionHandler.cs` 174행 `ExecutionContext.ExpressionValues["steps"] = ...GetScope(childScopeName)`). 그래서 바깥 단계(`steps.npm-scan-gate`)를 볼 수 없어 거짓이 된다. 같은 job의 일반 단계 `if`는 바깥 문맥이라 정상 | PR #340 검증 커밋 ②a CI(run 47291626338: 판정 `blocking=false`, 보고 단계 실행, 스캔 conclusion `failure`, job 실패) + `actions/runner` main 소스(2026-12-04 조회) |
 | R14 | GitHub의 Gradle 보안 업데이트는 dependency submission API로 의존성 그래프를 제출해야 한다. 이 저장소 workflow에는 제출 단계가 없다 | [Supported ecosystems — Gradle](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#gradle)(리뷰 1라운드 인용), `ci.yml` |
 
 ## 2. 설계 제약
@@ -143,7 +145,7 @@ React 관리자 아일랜드(`frontend/`)를 들이면서 npm 의존성이 생�
 - **판정 방법(새 액션 없음)**: `prod-smoke`의 `actions/checkout`에 `fetch-depth: 2`를 준다. `pull_request`에서 체크아웃되는 커밋은 PR 병합 커밋(`refs/pull/N/merge`, `GITHUB_SHA` = "last merge commit of the pull request merge branch", R18)이고, 병합 커밋의 첫 부모가 base 끝이므로 `git diff --no-renames --name-only HEAD^1 HEAD`가 PR이 바꾸는 파일이다. `--no-renames`: 이름 변경을 감지하면 `--name-only`가 새 경로만 내므로(리뷰 4라운드 #2, [git diff](https://git-scm.com/docs/git-diff)), 삭제·추가 두 경로가 모두 나오게 한다. `push`(master)에서는 squash 커밋의 첫 부모가 직전 master라 같은 명령이 그 커밋의 변경이다.
 - **스크립트가 판정 전체를 소유한다**(리뷰 4라운드 #1): `scripts/ci/npm-scan-gate.sh`가 이벤트 이름을 인자로 받아 부모 검사와 `git diff`를 **직접 실행하고 종료 코드를 확인**한다(파이프로 목록을 넘기지 않는다 — Actions 기본 `bash -e`에는 `pipefail`이 없어 상류 실패가 빈 목록으로 보인다). 결과 변수는 `true`로 시작하고, 부모 검사·diff가 모두 성공하고 차단 대상이 목록에 없을 때만 `false`가 된다. `$GITHUB_OUTPUT`에는 끝에서 **한 번만** 쓴다. 스크립트가 중간에 죽어 출력이 없으면 아래 조건 때문에 차단으로 처리된다.
 - **판정 실패 시 차단(fail-closed)**: `HEAD^1`이 없거나 `git diff`가 실패하면 `true`. `pull_request`인데 HEAD가 병합 커밋(부모 2개)이 아니어도 `true`. 로그에 HEAD·부모·변경 파일 목록·판정을 찍는다.
-- **차단하지 않을 때**: 스캔 단계에 `continue-on-error: ${{ steps.npm-scan-gate.outcome == 'success' && steps.npm-scan-gate.outputs.blocking == 'false' }}` — 판정 단계가 성공했고 출력이 **정확히** `'false'`일 때만 비차단이다(누락·비정상값 → 차단). 실패해도 job은 성공하고 단계 `outcome`은 `failure`로 남는다(R19).
+- **차단하지 않을 때**(v7 변경): 스캔 단계는 `continue-on-error: true`로 고정하고 결과는 `outcome`으로만 읽는다(실패해도 단계 `conclusion`은 `success`, `outcome`은 `failure` — R19). 차단은 뒤의 `Enforce npm scan gate` 단계가 한다: `if: ${{ !cancelled() && steps.npm-scan.outcome != 'success' && steps.npm-scan-gate.outputs.blocking != 'false' }}`이면 `exit 1`. 출력이 **정확히** `'false'`일 때만 비차단이다(누락·비정상값 → 차단, 판정 단계 실패는 그 자체로 job 실패). v6까지는 스캔 단계에 `continue-on-error: ${{ steps.npm-scan-gate.outcome == 'success' && steps.npm-scan-gate.outputs.blocking == 'false' }}`를 두었으나 **composite 액션(`uses:`) 단계에서는 동작하지 않았다**(R23).
 - **보고 단계**: `if: ${{ !cancelled() && steps.npm-scan-gate.outputs.blocking == 'false' && steps.npm-scan.outcome == 'failure' }}` — 상태 함수를 명시해 앞 단계(스모크·이미지 스캔)가 실패한 뒤에도 돈다(리뷰 4라운드 #3, 생략하면 암묵적 `success()`). `::warning::`과 `$GITHUB_STEP_SUMMARY`에 "npm lock 스캔 실패: 취약점 검출 또는 실행 오류 — 로그 확인 필요. 이 PR은 차단 대상 파일(목록) 변경이 없어 머지를 막지 않음"을 남긴다. `outcome`은 실패 원인(취약점·설치·DB·대상 오류)을 구분하지 않으므로 "취약점 발견"으로 단정하지 않는다(리뷰 4라운드 #4).
 - 새 액션(`dorny/paths-filter` 등)을 쓰지 않는 이유: 새 서드파티 의존성 없이 git 두 커밋 비교로 충분하다(설계 제약).
 - **기존 prod 이미지 Trivy는 바꾸지 않는다**(범위 밖). 그 단계는 여전히 모든 PR을 차단한다 — 두 스캔의 동작 차이를 `docs/deployment.md`에 적는다.
@@ -170,7 +172,7 @@ React 관리자 아일랜드(`frontend/`)를 들이면서 npm 의존성이 생�
 | 파일 | 변경 |
 |---|---|
 | `.github/dependabot.yml` | npm 항목(결정 4), 머리 주석에 npm·14일·보안 예외 한 단락 |
-| `.github/workflows/ci.yml` | `prod-smoke`의 checkout에 `fetch-depth: 2`. 끝에 세 단계: ① `Decide npm scan gate`(id `npm-scan-gate`, `if: ${{ !cancelled() }}`, `bash scripts/ci/npm-scan-gate.sh "${{ github.event_name }}"`) ② `Scan frontend npm lock (Trivy)`(id `npm-scan`, `if: ${{ !cancelled() }}`, `continue-on-error: ${{ steps.npm-scan-gate.outcome == 'success' && steps.npm-scan-gate.outputs.blocking == 'false' }}`, `timeout-minutes: 5`, `scan-type: fs`, `scan-ref: frontend/package-lock.json`, `scanners: vuln`, `severity: CRITICAL,HIGH`, `ignore-unfixed: true`, `exit-code: '1'`, `trivyignores: .trivyignore.yaml`, `env: TRIVY_INCLUDE_DEV_DEPS: 'true'`) ③ `Report npm scan result`(결정 7의 `if`, 비차단 실패일 때 `::warning::`·step summary). 기존 이미지 스캔 주석의 "trivy fs로는 앱 의존성을 해석할 수 없다"가 Gradle 이야기임을 밝힌다 |
+| `.github/workflows/ci.yml` | `prod-smoke`의 checkout에 `fetch-depth: 2`. 끝에 세 단계: ① `Decide npm scan gate`(id `npm-scan-gate`, `if: ${{ !cancelled() }}`, `bash scripts/ci/npm-scan-gate.sh "${{ github.event_name }}"`) ② `Scan frontend npm lock (Trivy)`(id `npm-scan`, `if: ${{ !cancelled() }}`, `continue-on-error: true`, `timeout-minutes: 5`, `scan-type: fs`, `scan-ref: frontend/package-lock.json`, `scanners: vuln`, `severity: CRITICAL,HIGH`, `ignore-unfixed: true`, `exit-code: '1'`, `trivyignores: .trivyignore.yaml`, `env: TRIVY_INCLUDE_DEV_DEPS: 'true'`) ③ `Report npm scan result`(결정 7의 `if`, 비차단 실패일 때 `::warning::`·step summary) ④ `Enforce npm scan gate`(결정 7의 `if`, 차단 대상이면 `::error::` + `exit 1`). 기존 이미지 스캔 주석의 "trivy fs로는 앱 의존성을 해석할 수 없다"가 Gradle 이야기임을 밝힌다 |
 | `scripts/ci/npm-scan-gate.sh`(신규) | 부모 검사·`git diff --no-renames --name-only HEAD^1 HEAD`를 직접 실행하고 종료 코드를 확인해 `blocking=true\|false`를 끝에서 한 번 `$GITHUB_OUTPUT`에 쓴다(결정 7, fail-closed). 차단 대상 목록을 한곳에 둔다 |
 | `.trivyignore.yaml` | 머리 주석(결정 6). 목록은 그대로 `[]` |
 | `docs/dependabot.md` | 감시 표에 npm 행, npm 운영(14일·cooldown·묶음), 보안 업데이트 설정·범위(결정 1), 새 취약점 알림 경로와 예약 스캔을 두지 않은 이유(결정 10), 한계(전이 14일·`.npmrc` 반영 미확인), 처리 원칙(결정 5), `dependabot.yml` 변경 시 스키마 검증 절차(결정 9), `trivy-action` 갱신 PR 재확인 규칙 |
