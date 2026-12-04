@@ -367,6 +367,14 @@ IDE로 개발할 때는 저장 시 자동 컴파일(Build project automatically)
 
 **해결**: `build.gradle`의 `test` 태스크에 `maxHeapSize = '1g'`. 확인: `./gradlew test -PbrowserTests=exclude -i` 출력의 시험 워커 명령줄에 `-Xmx1g`가 보이고 전체 통과, PR CI `test` job 재통과. 컨텍스트가 계속 늘면 다시 부족해질 수 있다 — 그때는 새 구성(`@MockitoBean` 등)을 기존 컨텍스트와 맞추거나 `spring.test.context.cache.maxSize`를 실측해 낮추는 것을 검토한다.
 
+### GitHub Actions에서 composite 액션(`uses:`) 단계의 `continue-on-error` 표현식이 앞 단계 출력(`steps.<id>`)을 보지 못한다 (2026-12-04, 이슈 #299, PR #340)
+
+**오류 메시지**: 없음. `prod-smoke`에서 npm lock 스캔을 비차단으로 두려고 Trivy 액션 단계에 `continue-on-error: ${{ steps.npm-scan-gate.outcome == 'success' && steps.npm-scan-gate.outputs.blocking == 'false' }}`를 줬다. 판정 단계는 `blocking=false`를 냈고, 같은 조건을 쓰는 뒤 단계의 `if`도 참으로 평가돼 실행됐는데, 스캔 단계 로그는 `##[end-action id=npm-scan.__run_4;outcome=failure;conclusion=failure]`였고 job이 실패했다(run 47291626338).
+
+**원인**: runner는 단계 실행(`RunAsync`)이 **끝난 뒤** 그 단계의 `ExecutionContext.ExpressionValues`로 `continue-on-error`를 평가한다(`src/Runner.Worker/StepsRunner.cs` → `ExecutionContext.ApplyContinueOnError`). 그런데 composite 액션 핸들러가 실행 중에 그 값의 `steps`를 액션 내부 범위로 바꿔 둔다(`src/Runner.Worker/Handlers/CompositeActionHandler.cs`의 `ExecutionContext.ExpressionValues["steps"] = ...GetScope(childScopeName)`). 그래서 바깥 단계 `steps.npm-scan-gate`가 없는 것으로 보여 식이 거짓이 된다. 일반 `run:` 단계나 단계 `if`는 바깥 문맥이라 문제가 없다. 공식 문서의 컨텍스트 가용성 표는 `continue-on-error`에 `steps`를 허용한다고만 적고 이 차이를 말하지 않는다.
+
+**해결**: composite 단계에는 `continue-on-error: true`(상수)를 두고 결과를 `steps.<id>.outcome`(continue-on-error 적용 전 결과)으로만 읽는다. 차단 여부는 바깥 문맥의 별도 `run:` 단계가 정한다 — `.github/workflows/ci.yml`의 `Enforce npm scan gate`(`if: ${{ !cancelled() && steps.npm-scan.outcome != 'success' && steps.npm-scan-gate.outputs.blocking != 'false' }}` → `exit 1`). 검증은 PR #340의 일회성 커밋으로 했다: 비차단 실패에서 job 성공·경고 주석(run 47292954695 재실행), 차단에서 Enforce 실패(run 47294502324). 상세는 `adversarial-review/plan/PLAN-npm-dependency-scan.md` R23·§9. **composite 액션 단계에 단계 수준 표현식을 쓸 때는 평가 시점(실행 전/후)과 문맥을 먼저 확인한다** — 같은 단계의 `timeout-minutes`는 실행 전에 평가돼(`StepsRunner.cs`) 영향이 없다.
+
 ## 애플리케이션 / 런타임
 
 Spring Security 필터, AOP 로깅, 트랜잭션 경계, JPA/QueryDSL 동작 등 런타임 문제를 기록한다.
