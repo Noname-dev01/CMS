@@ -8,12 +8,15 @@ import com.cms.config.auth.LoginFailureService;
 import com.cms.support.CmsTestApplication;
 import com.cms.support.MariaDbContainerSupport;
 import jakarta.validation.Validator;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -23,6 +26,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -30,6 +34,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -63,6 +68,8 @@ class AdminBootstrapStartupIntegrationTest extends MariaDbContainerSupport {
     Validator validator;
     @Autowired
     LoginFailureService loginFailureService;
+    @Autowired
+    JdbcTemplate jdbcTemplate;
     private final List<String> createdUserIds = new ArrayList<>();
 
     /**
@@ -73,38 +80,68 @@ class AdminBootstrapStartupIntegrationTest extends MariaDbContainerSupport {
      * "적격 ADMIN 없음" 상태 행렬 케이스가 오염된다(존재 질의가 항상 true). 테스트 동안만
      * 제거하고, 종료 후 동일 값으로 복원해 {@code CmsApplicationTests.testMemberLoader_seedsAdminAccount}
      * 등 이 seed의 영속 존재를 전제하는 다른 테스트에 영향을 주지 않는다.
+     *
+     * <p>엔티티가 아니라 행 전체({@code SELECT *}, {@code id} 포함)를 떠 두고 같은 컬럼 그대로 다시 넣는다 — 엔티티 빌더로
+     * 일부 필드만 옮기면 새 AUTO_INCREMENT ID가 되고 옮기지 않은 컬럼({@code update_date}·{@code permission_version} 등)이
+     * 기본값으로 바뀐다(이슈 #328, 전체 시험 뒤 ID 1→582 실측). 컬럼이 늘어도 자동으로 따라간다. 한계: 지울 때
+     * {@code ON DELETE CASCADE} 자식 행(알림·TOTP·패스키)은 함께 사라지고 되살리지 않는다.
      */
-    private Member devSeedBackup;
+    private Map<String, Object> devSeedBackup;
+
+    /** 클래스 시작 전 시드 {@code admin} 행 전체(없으면 null) — {@link #assertDevSeedUnchanged}가 끝난 뒤와 비교한다. */
+    private static Map<String, Object> devSeedRowBeforeClass;
+
+    @BeforeAll
+    static void snapshotDevSeed(@Autowired JdbcTemplate jdbcTemplate) {
+        devSeedRowBeforeClass = findDevSeedRow(jdbcTemplate);
+    }
+
+    /**
+     * 이 클래스가 끝난 뒤 시드 {@code admin}이 시작 전과 같은 행(같은 ID·같은 컬럼 값)인지 확인한다(이슈 #328).
+     * 시드 존재·값에 기대는 다른 시험이 실행 순서에 따라 결과가 달라지지 않게 한다.
+     */
+    @AfterAll
+    static void assertDevSeedUnchanged(@Autowired JdbcTemplate jdbcTemplate) {
+        assertThat(findDevSeedRow(jdbcTemplate)).isEqualTo(devSeedRowBeforeClass);
+    }
+
+    private static Map<String, Object> findDevSeedRow(JdbcTemplate jdbcTemplate) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("SELECT * FROM member WHERE user_id = ?", "admin");
+        return rows.isEmpty() ? null : rows.get(0);
+    }
 
     @BeforeEach
     void isolateFromDevSeed() {
-        devSeedBackup = memberRepository.findByUserId("admin").orElse(null);
+        devSeedBackup = findDevSeedRow(jdbcTemplate);
         if (devSeedBackup != null) {
-            memberRepository.deleteById(devSeedBackup.getId());
-            memberRepository.flush();
+            jdbcTemplate.update("DELETE FROM member WHERE id = ?", devSeedBackup.get("id"));
         }
     }
 
     @AfterEach
     void cleanUp() {
-        for (String userId : createdUserIds) {
-            memberRepository.findByUserId(userId).ifPresent(m -> memberRepository.deleteById(m.getId()));
+        try {
+            for (String userId : createdUserIds) {
+                memberRepository.findByUserId(userId).ifPresent(m -> memberRepository.deleteById(m.getId()));
+            }
+            createdUserIds.clear();
+        } finally {
+            // 정리 중 예외가 나도 시드는 복원한다(이슈 #328)
+            restoreDevSeed();
         }
-        createdUserIds.clear();
+    }
 
-        if (devSeedBackup != null && memberRepository.findByUserId("admin").isEmpty()) {
-            memberRepository.saveAndFlush(Member.builder()
-                    .userId(devSeedBackup.getUserId())
-                    .userName(devSeedBackup.getUserName())
-                    .email(devSeedBackup.getEmail())
-                    .pwd(devSeedBackup.getPwd())
-                    .userType(devSeedBackup.getUserType())
-                    .status(devSeedBackup.getStatus())
-                    .createDate(devSeedBackup.getCreateDate())
-                    .passwordChangedAt(devSeedBackup.getPasswordChangedAt())
-                    .build());
-        }
+    private void restoreDevSeed() {
+        Map<String, Object> backup = devSeedBackup;
         devSeedBackup = null;
+        if (backup == null || findDevSeedRow(jdbcTemplate) != null) {
+            return;
+        }
+        // 컬럼 이름은 SELECT * 결과(DB 메타데이터)에서 온 값이라 SQL에 그대로 넣어도 안전하다
+        String columns = backup.keySet().stream().map(column -> "`" + column + "`").collect(Collectors.joining(", "));
+        String placeholders = backup.keySet().stream().map(column -> "?").collect(Collectors.joining(", "));
+        jdbcTemplate.update("INSERT INTO member (" + columns + ") VALUES (" + placeholders + ")",
+                backup.values().toArray());
     }
 
     private AdminBootstrapLoader newLoader(MockEnvironment environment) {
