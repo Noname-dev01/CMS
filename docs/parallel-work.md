@@ -9,7 +9,7 @@
 - **기본은 오케스트레이션**이다. 메인 체크아웃 세션 하나가 **팀장**, worktree마다 **팀원** 한 명이 일한다.
 - **새 Task를 시작하는 팀원은 항상 새 worktree**에서 일한다(재시도는 6절 3번대로 이전 Dispatch의 worktree에서 이어 간다. 메인 폴더를 `--worktree current`로 함께 쓰지 않는다). 가이드와 다른 점이 아니다 — 팀원 여럿이 병렬로 일하므로 가이드의 "sharing would conflict" 조건에 해당한다(`references/coordinator-loop.md` "Workers editing the same files at once need separate workspaces").
 - **팀원 에이전트는 묻지 않고 팀장과 같은 에이전트로 띄운다**(가이드 기본: "the agent you are running as") — Claude 팀장은 Claude 팀원, codex 팀장(7절 대행)은 codex 팀원.
-  - **Claude 팀장이 codex 팀원으로 바꾸는 것**은 사용자가 먼저 말하거나, 사용량 90% 이상이거나 팀원이 사용량 한도(`usageLimitReached`)로 멈췄을 때 팀장이 제안해 사용자가 승인할 때만 한다(2절 4번·6절 5번).
+  - **Claude 팀장이 codex 팀원으로 바꾸는 것**은 사용자가 먼저 말하거나, 사용량 90% 이상일 때 팀장이 제안해 사용자가 승인할 때만 한다(2절 4번·6절 5번). 사용량 한도로 멈춘 뒤에는 같은 계정인 팀장도 멈추므로, 7절 codex 대행을 세울지 한도가 풀린 뒤 이어 갈지는 사용자가 정한다(6절 5번).
   - **codex 팀원을 띄울 때는** 누가 팀장이든 모델·effort를 정해 두지 않고 매번 사용자에게 묻는다(4절). 대행 codex 팀장은 사용자에게 직접 묻는다(7절). 같은 모델·effort로 재시도할 때는 다시 묻지 않는다(6절 3번).
 - **hand-off(결과를 돌려받지 않고 넘기기)는 사용자가 요청할 때만** 한다(9절). 작업 방식·승인 방식이 달라지므로 사용자 결정이다.
 - 에이전트끼리는 Orca 메일(`send`·`reply`·`check`)로만 연락한다. 터미널에 직접 쳐 넣지 않는다(`orca-cli` 가이드 "Messaging agents").
@@ -92,7 +92,7 @@ orca orchestration worker-start --environment local --spec-file <팀장 scratchp
   - **팀원은 사용자 결정 질문과 시작 확인(4절)의 답을 끝까지 기다린다.** Orca 자동 메시지 "Your coordinator stopped without answering your question … Decide it yourself"가 와도 스스로 정하지 않는다 — 그 메시지에 따라 진행해도 되는 것은 **팀원이 직접 확인할 수 있는 코드·문서 사실 확인**뿐이다. 시작 확인은 Dispatch 이력과 이전 사용자 결정을 아는 팀장만 답할 수 있어 여기에 들지 않는다. 이유: 팀장이 질문 창으로 사용자 답을 기다리는 동안 팀장 턴이 멈춰 이 메시지가 거의 매번 간다(2026-12-06 관찰 — 한 팀원이 시작 확인·리뷰 모델을 스스로 정함, 사용자 결정).
   - 팀장은 질문을 옮길 때 원문의 선택지·권장안·근거를 줄이지 않는다. 사용자가 "Other"로 설명을 원하면 근거를 확인해 답한 뒤 다시 묻는다.
   - 팀원이 그래도 터미널 질문 창을 띄우면 사용자에게 그 터미널에서 답하도록 알리고, 이 규칙을 `send`로 다시 알린다(질문 창이 끝난 뒤 전달된다).
-- **팀원 사용량 한도**(`usageLimitReached`)는 `escalation`으로 온다(1.4.277 실측, 2026-11-26). 처리는 6절 4번.
+- **팀원 사용량 한도**(`usageLimitReached`)는 `escalation`으로 온다(1.4.277 실측, 2026-11-26). 처리는 6절 5번.
 
 **동시 실행 제한**: 개수 제한은 두지 않는다. 아래 신호가 나오면 원인이 자원인지 단독 재실행으로 확인하고, 자원이면 제한을 제안한다.
 
@@ -115,7 +115,7 @@ orca orchestration worker-start --environment local --spec-file <팀장 scratchp
 
    `--retry-of`는 배치를 물려받지 않으므로 `--worktree`·`--agent`를 다시 준다(가이드·`--help`). `--worktree`에는 이전 Dispatch 결과(또는 `worker-show`)의 workspace 선택자를 그대로 준다 — 같은 worktree에서 이어 가고 새로 만들지 않는다. `--model`·`--effort`는 **둘 다 넘기지 않으면 이전 Dispatch 값을 함께 물려받으므로** 다시 묻지 않는다(1.4.287 `worker-start --help`). 에이전트·모델·effort 중 하나라도 바꿀 때는 사용자가 고른 `--model <id> --effort <level>`을 둘 다 준다(effort만 바꿔도 기존 모델을 함께 준다 — `--effort`는 `--model`과 함께만 받는다). 모두 그대로 둘 때만 둘 다 생략한다. 스펙은 원래 Task의 것이다.
 4. **추가 지시는 밀어 넣지 않는다.** 재시도한 팀원이 4절의 시작 확인 `ask`를 보내면, 팀장은 그 Task에 이전 Dispatch가 있는지(`worker-list --environment local --run <runId>`) 보고 "처음" 또는 "재시도: 어디부터·받은 결정"을 `reply`한다(2번 대조 결과와 `inbox --run`의 이전 사용자 결정을 담는다). 사용자 결정이 필요한 내용이면 사용자에게 먼저 묻는다.
-5. Claude 팀장은 **사용량 한도 `escalation`이거나 사용량 90% 이상**이면 codex 재시도(`--agent codex`와 사용자가 고른 `--model <id> --effort <level>`)를 사용자에게 제안한다. 사용량을 모르면 보고만 한다(2절 4번).
+5. Claude 팀장은 **사용량 90% 이상**이면 codex 재시도(`--agent codex`와 사용자가 고른 `--model <id> --effort <level>`)를 사용자에게 제안한다. 사용량을 모르면 보고만 한다(2절 4번). 사용량 한도 `escalation`만으로는 codex를 제안하지 않는다 — 팀장도 같은 한도로 멈춰 있다가 나중에 깨어나 보게 되므로 상황을 사용자에게 보고하고, 7절 대행으로 이어 갈지, 한도가 풀린 뒤 3번대로 재시도할지는 사용자가 정한다. 깨어났을 때 사용량이 여전히 90% 이상이면(예: 5시간 창은 풀렸지만 `weekly`가 90% 이상) 이 보고에 2절 4번의 codex 제안을 함께 담는다.
 6. Task를 포기하면 팀원을 멈춘 뒤 `orca orchestration task-update --id <task> --status failed --result cancelled`(`task-update --help`).
 
 ## 7. codex 대행
